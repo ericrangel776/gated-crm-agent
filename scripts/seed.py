@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 
 import boto3
 import httpx
+from botocore.config import Config as BotoConfig
 from botocore.exceptions import BotoCoreError, ClientError
 
 if TYPE_CHECKING:
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "dynamodb"})
 WAIT_ATTEMPTS = 30
 WAIT_INTERVAL_S = 1.0
+WAIT_DEADLINE_S = 30.0
 MOCK_RESET_TIMEOUT_S = 10.0
 
 
@@ -120,19 +122,30 @@ def client_kwargs(cfg: Config, env: Mapping[str, str] | None = None) -> dict[str
     return kwargs
 
 
+def client_config() -> BotoConfig:
+    """One quick try per call, so wait_for_dynamo's own loop controls the total wait."""
+    return BotoConfig(
+        connect_timeout=1, read_timeout=5, retries={"max_attempts": 1, "mode": "standard"}
+    )
+
+
 def wait_for_dynamo(
     client: DynamoClient,
     attempts: int = WAIT_ATTEMPTS,
     sleep: Callable[[float], None] = time.sleep,
+    monotonic: Callable[[], float] = time.monotonic,
+    deadline_s: float = WAIT_DEADLINE_S,
 ) -> bool:
-    """Call list_tables until it answers; False after `attempts` failures."""
+    """Call list_tables until it answers; False after `attempts` failures or `deadline_s`."""
+    start = monotonic()
     for i in range(attempts):
         try:
             client.list_tables()
             return True
         except (BotoCoreError, ClientError):
-            if i < attempts - 1:
-                sleep(WAIT_INTERVAL_S)
+            if i == attempts - 1 or monotonic() - start >= deadline_s:
+                return False
+            sleep(WAIT_INTERVAL_S)
     return False
 
 
@@ -160,7 +173,9 @@ def reset_mock(base_url: str) -> Any:
 
 def main(sleep: Callable[[float], None] = time.sleep) -> int:
     cfg = load_config()
-    client: DynamoClient = boto3.client("dynamodb", **client_kwargs(cfg))  # type: ignore[call-overload]
+    client: DynamoClient = boto3.client(  # type: ignore[call-overload]
+        "dynamodb", config=client_config(), **client_kwargs(cfg)
+    )
 
     if not wait_for_dynamo(client, sleep=sleep):
         print(f"DynamoDB not reachable at {cfg.dynamodb_endpoint}: is docker compose up?")

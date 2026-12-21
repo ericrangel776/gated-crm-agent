@@ -119,6 +119,24 @@ def test_wait_for_dynamo_gives_up_after_n_attempts():
     assert sleeps == [1.0, 1.0]
 
 
+def test_wait_for_dynamo_gives_up_at_deadline_even_with_attempts_left():
+    client = FakeClient(fail_times=100)
+    ticks = iter([0.0, 10.0, 20.0, 31.0, 40.0])
+    assert (
+        seed.wait_for_dynamo(
+            client, attempts=30, sleep=lambda _s: None, monotonic=lambda: next(ticks)
+        )
+        is False
+    )
+    assert client.list_calls == 3
+
+
+def test_client_config_fails_fast_on_closed_port():
+    options = vars(seed.client_config())  # botocore's stubs don't declare these attributes
+    assert options["connect_timeout"] <= 2
+    assert options["retries"] == {"max_attempts": 1, "mode": "standard"}
+
+
 def test_wait_for_dynamo_succeeds_once_reachable():
     client = FakeClient(fail_times=2)
     sleeps: list[float] = []

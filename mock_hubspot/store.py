@@ -112,6 +112,9 @@ class CrmStore:
         (the property must already exist on at least one object of that type)."""
         obj = self.get(object_type, object_id)
         self._validate_properties(object_type, properties)
+        read_only = sorted(set(properties) & _read_only_properties(object_type))
+        if read_only:
+            raise CrmValidationError(f"read-only {object_type} properties: {', '.join(read_only)}")
         now = self.clock()
         obj.properties.update(properties)
         obj.properties[_MODIFIED_PROPERTY[object_type]] = format_ts(now)
@@ -180,6 +183,11 @@ _MODIFIED_PROPERTY: dict[ObjectType, str] = {
     "contacts": "lastmodifieddate",
     "notes": "hs_lastmodifieddate",
 }
+
+
+def _read_only_properties(object_type: ObjectType) -> set[str]:
+    """Properties HubSpot sets itself; writes to them are rejected."""
+    return {"hs_object_id", _CREATED_PROPERTY[object_type], _MODIFIED_PROPERTY[object_type]}
 
 
 def format_ts(dt: datetime) -> str:

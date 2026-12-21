@@ -66,8 +66,13 @@ def _object_type(raw: str) -> ObjectType:
     raise UnknownObjectError(raw)
 
 
+def _is_ascii_digits(text: str) -> bool:
+    """str.isdigit() also accepts digits like '٣' or '³'; HubSpot ids and cursors are ASCII."""
+    return text.isascii() and text.isdigit()
+
+
 def _check_id(object_id: str) -> str:
-    if not object_id.isdigit():
+    if not _is_ascii_digits(object_id):
         raise UnknownObjectError(object_id)
     return object_id
 
@@ -76,6 +81,8 @@ def _limit(raw: Any, default: int, maximum: int) -> int:
     if raw is None:
         return default
     if isinstance(raw, bool) or not isinstance(raw, int | str):
+        raise ApiValidationError("limit must be an integer")
+    if isinstance(raw, str) and not _is_ascii_digits(raw.removeprefix("-")):
         raise ApiValidationError("limit must be an integer")
     try:
         value = int(raw)
@@ -90,7 +97,7 @@ def _offset(raw: Any) -> int:
     if raw is None:
         return 0
     text = str(raw) if isinstance(raw, int) and not isinstance(raw, bool) else raw
-    if not isinstance(text, str) or not text.isdigit():
+    if not isinstance(text, str) or not _is_ascii_digits(text):
         raise ApiValidationError(f"after must be a numeric paging cursor, got {raw!r}")
     return int(text)
 
@@ -125,7 +132,7 @@ def _note_associations(raw: Any) -> list[tuple[ObjectType, str]]:
             raise ApiValidationError(f"{where}.types must be a non-empty list")
         for j, spec in enumerate(types):
             type_id = spec.get("associationTypeId") if isinstance(spec, dict) else None
-            if type_id not in NOTE_ASSOCIATION_TARGETS:
+            if type(type_id) is not int or type_id not in NOTE_ASSOCIATION_TARGETS:
                 raise ApiValidationError(
                     f"{where}.types[{j}]: unsupported associationTypeId {type_id!r} "
                     "(214 note->deal, 202 note->contact)"
@@ -209,7 +216,7 @@ def create_app(fixture_path: Path = DEFAULT_FIXTURE, clock: Clock = utc_now) -> 
     def list_objects(
         request: Request,
         object_type: str,
-        limit: int | None = None,
+        limit: str | None = None,
         after: str | None = None,
         properties: CsvParam = None,
         associations: CsvParam = None,
