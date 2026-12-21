@@ -1,4 +1,4 @@
-# CURRENT: Week 2 approval workflow (steps 1-3 of 7 done)
+# CURRENT: Week 2 approval workflow (steps 1-4 of 7 done)
 
 Branch: feat/week2-approval-workflow, stacked on feat/week1-read-gate-core.
 Week 1 PR: https://github.com/ericrangel776/gated-crm-agent/pull/2 (open, CI green, Auto-fix on;
@@ -40,13 +40,14 @@ HubSpot exactly once via a writer that can only create notes and patch deals.
   `update_deal(deal_id, properties) -> dict[str, str | None]`; own allowlist
   WRITABLE_DEAL_PROPERTIES; tests/unit/test_hubspot_writer.py). 2026-12-21: unit 502
   passed, integration 29 passed.
-- Next: step 4 (agent/executor.py). The executor must build the writer itself
-  (`Executor.from_settings`), because a test fails if any agent/ module other than
-  hubspot.py or executor.py mentions HubSpotWriter, and that includes api.py.
-- Store API notes for the executor: `decide(..., now=)` takes an aware datetime;
-  `mark_executed` from `approved` works ONLY for draft_email (enforced in the condition);
-  `mark_failed` accepts `executing` or `approved`. ConflictError on update says
-  "condition failed (status or version changed)".
+- Step 4 done (agent/executor.py: `Executor(store, reader, writer, *, clock, new_id)`,
+  `Executor.from_settings(s)`, `run(approval, actor) -> Approval`; tests/unit/test_executor.py
+  with a FakeStore that enforces the same guards, plus two runs against the mock app).
+  Mutation check: removing the stale check -> 3 tests fail; storing a raw HubSpot
+  category -> 5 fail. 2026-12-21: unit 550 passed, integration 29 passed.
+- Next: step 5 (agent/api.py endpoints). `run()` raises ConflictError (-> 409) and
+  StoreError (-> 503); it returns 200-worthy `executed`/`failed` items otherwise. The API
+  must call `Store.decide` first, audit `approval_decided`, then `Executor.run`.
 
 ## Next steps
 1. Implement spec steps 1-7 in order, test-first. Parallel subagents only in worktrees.
