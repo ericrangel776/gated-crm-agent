@@ -1,2 +1,23 @@
-
 .claude/traces/
+
+# secrets
+.env
+.env.*
+!.env.example
+
+# python
+.venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# node / dashboard
+node_modules/
+dashboard/dist/
+
+# terraform
+infra/.terraform/
+*.tfstate*
