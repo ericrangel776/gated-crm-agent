@@ -93,7 +93,8 @@ CrmId = Annotated[str, StringConstraints(pattern=r"^[0-9]{1,20}$")]
 Cursor = Annotated[str, StringConstraints(pattern=r"^[0-9]{1,10}$")]
 SearchText = Annotated[str, StringConstraints(min_length=1, max_length=200)]
 SearchLimit = Annotated[int, Field(ge=1, le=50)]
-NoteBody = Annotated[str, StringConstraints(min_length=1, max_length=5000)]
+# `\S`: at least one visible character, since a blank note is refused at write time.
+NoteBody = Annotated[str, StringConstraints(min_length=1, max_length=5000, pattern=r"\S")]
 # Non-negative decimal, at most 2 places: "0", "8400", "9100.50". No sign, exponent or comma.
 Amount = Annotated[str, StringConstraints(pattern=r"^[0-9]{1,15}(\.[0-9]{1,2})?$")]
 # A date or HubSpot's UTC timestamp form; checked for a real calendar date below.
@@ -239,7 +240,8 @@ class DecisionInput(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
-    expected_version: int = Field(ge=1)
+    # Upper bound: DynamoDB numbers hold 38 digits, and no item gets near this.
+    expected_version: int = Field(ge=1, le=2**53 - 1)
     reason: DecisionReason | None = None
 
     @field_validator("reason")

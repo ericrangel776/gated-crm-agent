@@ -31,6 +31,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Any, Literal, Protocol
 
 from fastapi import Depends, FastAPI, Header, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from agent.config import load_settings
@@ -120,6 +121,17 @@ async def _not_configured(_: Request, exc: ConfigError) -> JSONResponse:
     return JSONResponse(status_code=503, content={"detail": "HubSpot is not configured"})
 
 
+@app.exception_handler(RequestValidationError)
+async def _invalid_request(_: Request, exc: RequestValidationError) -> JSONResponse:
+    """FastAPI's 422 without the echoed input, which may not be encodable (NaN, a lone
+    surrogate) and would turn the 422 into a 500."""
+    detail = [
+        {"type": e["type"], "loc": [_ascii(part) for part in e["loc"]], "msg": _ascii(e["msg"])}
+        for e in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content={"detail": detail})
+
+
 StoreDep = Annotated[ApprovalQueue, Depends(get_store)]
 ApproverHeader = Annotated[str | None, Header(alias="X-Approver")]
 
@@ -190,6 +202,12 @@ def reject(
 
 
 # ------------------------------------------------------------ helpers
+
+
+def _ascii(value: str | int) -> str | int:
+    if isinstance(value, int):
+        return value
+    return value.encode("ascii", "backslashreplace").decode("ascii")
 
 
 def _approver(raw: str | None) -> str:

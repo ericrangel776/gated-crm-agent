@@ -12,8 +12,8 @@ The base URL alone decides mock (http://mock-hubspot:8081) versus real
 (https://api.hubapi.com): paths and response shapes are identical.
 
 Errors: non-2xx -> HubSpotError (NotFoundError for 404) from HubSpot's error JSON;
-transport failures -> HubSpotError(0, "NETWORK", ...). The bearer token is redacted from
-every error message.
+any httpx request failure -> HubSpotError(0, "NETWORK", ...). The bearer token is redacted
+from every error message. `may_have_written` marks a write whose outcome is unknown.
 """
 
 from __future__ import annotations
@@ -39,14 +39,38 @@ WRITABLE_DEAL_PROPERTIES = frozenset({"dealname", "amount", "dealstage", "closed
 # HUBSPOT_DEFINED association type ids for note -> deal and note -> contact.
 NOTE_TO_DEAL = 214
 NOTE_TO_CONTACT = 202
+# Failures that happen before any request bytes are sent, so nothing can have been written.
+_NEVER_SENT = (
+    httpx.ConnectError,
+    httpx.ConnectTimeout,
+    httpx.PoolTimeout,
+    httpx.UnsupportedProtocol,
+    httpx.InvalidURL,
+)
 _UTC_TIMESTAMP = re.compile(
     r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,3})?Z"
 )
 
 
-def _malformed(message: str) -> HubSpotError:
+def _malformed(message: str, *, may_have_written: bool = False) -> HubSpotError:
     """A 2xx response whose JSON is not the shape HubSpot documents."""
-    return HubSpotError(200, MALFORMED, message)
+    return HubSpotError(200, MALFORMED, message, may_have_written=may_have_written)
+
+
+def _json(response: httpx.Response) -> Any:
+    """The decoded body, or None if it is not JSON (or nested too deeply to parse)."""
+    try:
+        return response.json()
+    except (ValueError, RecursionError):
+        return None
+
+
+def _text(response: httpx.Response) -> str:
+    """The body as text, or "" if its declared charset cannot decode it."""
+    try:
+        return response.text
+    except (ValueError, LookupError, TypeError):
+        return ""
 
 
 def _to_object_id(row: Any) -> str:
@@ -98,37 +122,37 @@ class _HubSpotHttp:
         params: Mapping[str, str] | None = None,
         json: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        is_write = method != "GET"  # search is a POST too, but no caller of it reads the flag
         try:
             response = self._http.request(method, path, params=params, json=json)
-        except httpx.TransportError as exc:
+        except (httpx.HTTPError, httpx.InvalidURL, httpx.StreamError) as exc:
             detail = f"{type(exc).__name__}: {exc}"
-            raise HubSpotError(0, "NETWORK", self._redact(detail)) from None
+            raise HubSpotError(
+                0,
+                "NETWORK",
+                self._redact(detail),
+                may_have_written=is_write and not isinstance(exc, _NEVER_SENT),
+            ) from None
         if not response.is_success:
-            raise self._error(response)
-        try:
-            data = response.json()
-        except ValueError:
-            data = None
+            raise self._error(response, may_have_written=is_write and response.is_server_error)
+        data = _json(response)
         if not isinstance(data, dict):
-            message = self._redact(response.text)[:200]
-            raise HubSpotError(response.status_code, "UNKNOWN", message)
+            message = self._redact(_text(response))[:200]
+            raise HubSpotError(response.status_code, "UNKNOWN", message, may_have_written=is_write)
         return data
 
-    def _error(self, response: httpx.Response) -> HubSpotError:
+    def _error(self, response: httpx.Response, *, may_have_written: bool) -> HubSpotError:
         status = response.status_code
-        try:
-            data = response.json()
-        except ValueError:
-            data = None
+        data = _json(response)
         # Redact before truncating so a token cut at the boundary cannot leak partially.
-        fallback = self._redact(response.text)[:200]
+        fallback = self._redact(_text(response))[:200]
         if isinstance(data, dict):
             category = self._redact(str(data.get("category") or "UNKNOWN"))
             message = self._redact(str(data["message"])) if data.get("message") else fallback
         else:
             category, message = "UNKNOWN", fallback
         cls = NotFoundError if status == 404 else HubSpotError
-        return cls(status, category, message)
+        return cls(status, category, message, may_have_written=may_have_written)
 
     def _redact(self, text: str) -> str:
         return text.replace(self._secret, _REDACTED) if self._secret else text
@@ -249,7 +273,7 @@ class HubSpotWriter(_HubSpotHttp):
         try:
             return _to_object_id({"toObjectId": created.get("id")})
         except HubSpotError:
-            raise _malformed("created note has no numeric id") from None
+            raise _malformed("created note has no numeric id", may_have_written=True) from None
 
     def update_deal(self, deal_id: str, properties: Mapping[str, str]) -> dict[str, str | None]:
         """PATCH exactly `properties` on one deal. Returns those keys as HubSpot stored them
@@ -267,7 +291,7 @@ class HubSpotWriter(_HubSpotHttp):
         )
         stored = updated.get("properties")
         if not isinstance(stored, dict):
-            raise _malformed("updated deal has no properties map")
+            raise _malformed("updated deal has no properties map", may_have_written=True)
         return {k: stored.get(k) for k in properties}
 
     def close(self) -> None:

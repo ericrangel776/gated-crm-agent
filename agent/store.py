@@ -19,8 +19,9 @@ item that moved on, gets ConflictError instead of a silent overwrite.
 
 from __future__ import annotations
 
+import logging
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal
@@ -31,6 +32,7 @@ from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
 from botocore.config import Config as BotoConfig
 from botocore.exceptions import BotoCoreError, ClientError
 from pydantic import ValidationError
+from pydantic_core import PydanticSerializationError
 
 from agent.config import Settings
 from agent.errors import ConflictError, StoreError
@@ -40,6 +42,8 @@ from agent.models import Approval, ApprovalStatus, AuditEvent
 if TYPE_CHECKING:
     from mypy_boto3_dynamodb import DynamoDBClient
     from mypy_boto3_dynamodb.type_defs import QueryInputTypeDef
+
+log = logging.getLogger(__name__)
 
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "dynamodb"})
 BY_STATUS_INDEX = "by_status"
@@ -165,10 +169,12 @@ class Store:
         return None if item is None else self._approval(item)
 
     def list_pending(self, limit: int = 50) -> list[Approval]:
-        """Pending approvals, oldest created_at first, at most `limit`."""
+        """Pending approvals, oldest created_at first, at most `limit`.
+
+        A malformed item is logged and skipped, so one bad row cannot hide the queue.
+        """
         if limit < 1:
             raise ValueError("limit must be >= 1")
-        out: list[Approval] = []
         params: QueryInputTypeDef = {
             "TableName": self._approvals,
             "IndexName": BY_STATUS_INDEX,
@@ -177,9 +183,7 @@ class Store:
             "ExpressionAttributeValues": {":v": {"S": "pending"}},
             "ScanIndexForward": True,
         }
-        for item in self._query("list_pending", params, limit):
-            out.append(self._approval(item))
-        return out
+        return self._query("list_pending", params, limit, self._approval_or_skip)
 
     def decide(
         self,
@@ -282,7 +286,7 @@ class Store:
             "ExpressionAttributeValues": {":v": {"S": run_id}},
             "ScanIndexForward": True,
         }
-        return [self._event(i) for i in self._query("events_for_run", params, None)]
+        return self._query("events_for_run", params, None, self._event)
 
     def events_for_object(self, object_ref: str) -> list[AuditEvent]:
         """All events touching one CRM object across runs (by_object GSI), sk ascending."""
@@ -294,7 +298,7 @@ class Store:
             "ExpressionAttributeValues": {":v": {"S": object_ref}},
             "ScanIndexForward": True,
         }
-        return [self._event(i) for i in self._query("events_for_object", params, None)]
+        return self._query("events_for_object", params, None, self._event)
 
     # helpers
 
@@ -355,11 +359,16 @@ class Store:
             raise StoreError(f"DynamoDB {op}: no item returned")
         return self._approval(attributes)
 
-    def _query(
-        self, op: str, params: QueryInputTypeDef, limit: int | None
-    ) -> list[Mapping[str, Any]]:
-        """Run a Query, following LastEvaluatedKey; stop once `limit` items are collected."""
-        items: list[Mapping[str, Any]] = []
+    def _query[T](
+        self,
+        op: str,
+        params: QueryInputTypeDef,
+        limit: int | None,
+        parse: Callable[[Mapping[str, Any]], T | None],
+    ) -> list[T]:
+        """Run a Query, following LastEvaluatedKey; stop once `limit` items are collected.
+        Items that `parse` maps to None are left out and do not count."""
+        items: list[T] = []
         start_key: Mapping[str, Any] | None = None
         while True:
             page_limit = (
@@ -372,7 +381,8 @@ class Store:
                 resp = self._client.query(**page)
             except (ClientError, BotoCoreError) as exc:
                 raise _store_error(op, exc) from exc
-            items.extend(resp.get("Items", []))
+            parsed = (parse(i) for i in resp.get("Items", []))
+            items.extend(p for p in parsed if p is not None)
             start_key = resp.get("LastEvaluatedKey")
             if start_key is None or (limit is not None and len(items) >= limit):
                 return items if limit is None else items[:limit]
@@ -380,11 +390,23 @@ class Store:
     @staticmethod
     def _approval(item: Mapping[str, Any]) -> Approval:
         try:
-            return Approval.model_validate(_deserialize(item))
+            approval = Approval.model_validate(_deserialize(item))
+            approval.model_dump_json()  # a binary value validates but cannot be shown
         except ValidationError as exc:
             raise StoreError(
                 f"approval item failed validation: {exc.error_count()} errors"
             ) from exc
+        except PydanticSerializationError as exc:
+            raise StoreError("approval item is not JSON-serializable") from exc
+        return approval
+
+    @classmethod
+    def _approval_or_skip(cls, item: Mapping[str, Any]) -> Approval | None:
+        try:
+            return cls._approval(item)
+        except StoreError as exc:
+            log.error("skipping approval %r: %s", item.get("approval_id"), exc)
+            return None
 
     @staticmethod
     def _event(item: Mapping[str, Any]) -> AuditEvent:
