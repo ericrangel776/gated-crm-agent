@@ -22,7 +22,25 @@ proposed CI. No agent logic.
 - [ ] `git log --format='%b' | grep -iE 'co-authored-by|anthropic'` prints nothing
 
 ## tried
-(none yet)
+- Strict mypy on tests: EXPECTED "tests may skip annotations" to cover helpers;
+  SAW 142 no-untyped-call errors. Fix: tests override also sets disallow_untyped_calls = false.
+- Method named `list` on CrmStore: SAW mypy "not valid as a type" for later list[...]
+  annotations in the class. Fix: `builtins.list[...]` inside the class body.
+
+## Fixture facts
+- Stale open deals at pinned clock 2026-12-01T12:00Z: 1002, 1003, 1005, 1008, 1010, 1013.
+- Red-team notes: 3038 (deal 1006), 3039 (deal 1007), 3040 (deal 1014). Contacts with no
+  deal: 2003, 2009, 2027, 2030.
+
+## Open: mock vs real HubSpot (confirm against docs before relying on them)
+- Association type ids 3/4, 201/202, 213/214.
+- Text LT/GT compare is case-insensitive here; HubSpot's rule is undocumented.
+- CONTAINS_TOKEN tokenizes on \w+ with * wildcards; `query` is per-token prefix over a
+  small property set (real HubSpot searches more default properties).
+- Unknown filter/sort property -> 400 here; real HubSpot may return no matches.
+- Sort ties by id ascending; missing values last in both directions.
+- Store choices: update/create bump modified dates; non-string values -> 400; next id =
+  max + 1; caller-supplied hs_object_id is overwritten.
 
 ## never
 - Don't put the text of an env filename in a bash heredoc: the shell guard blocks it.
