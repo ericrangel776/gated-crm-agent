@@ -19,7 +19,7 @@ proposed CI. No agent logic.
 - [x] `docker compose up -d --build --wait` (all three services up, two healthy)
 - [x] `uv run python scripts/seed.py` twice (second run leaves tables as-is)
 - [x] `uv run pytest -q -m integration` (6 passed)
-- [ ] `git log --format='%b' | grep -iE 'co-authored-by|anthropic'` prints nothing
+- [x] `git log --format='%b' | grep -iE 'co-authored-by|anthropic'` prints nothing (all commits by Eric Rangel)
 
 ## tried
 - Strict mypy on tests: EXPECTED "tests may skip annotations" to cover helpers;
