@@ -1,4 +1,4 @@
-# CURRENT: Week 2 approval workflow (step 1 of 7 done)
+# CURRENT: Week 2 approval workflow (steps 1-2 of 7 done)
 
 Branch: feat/week2-approval-workflow, stacked on feat/week1-read-gate-core.
 Week 1 PR: https://github.com/ericrangel776/gated-crm-agent/pull/2 (open, CI green, Auto-fix on;
@@ -29,9 +29,17 @@ HubSpot exactly once via a writer that can only create notes and patch deals.
 - Week 2 spec written and decisions recorded.
 
 ## In progress
-- Step 1 done (models: `executing`, `reason`, `result`, `write_failed`,
-  `DecisionInput`; tests/unit/test_week2_models.py). Unit check 434 passed. Next: step 2
-  (store `_transition`, `decide`, `mark_*`).
+- Step 1 done (models: `executing`, `reason`, `result`, `write_failed`, `DecisionInput`;
+  tests/unit/test_week2_models.py).
+- Step 2 done (store `_transition`, `decide`, `mark_executing`, `mark_executed`,
+  `mark_failed`; tests/unit/test_store_transitions.py + 12 transition tests in
+  tests/integration/test_store_dynamo.py on a fresh table pair, incl. an 8-thread race).
+  2026-12-21: unit check 458 passed; integration 29 passed (rerun 29 passed).
+- Next: step 3 (HubSpotWriter + transport refactor in agent/hubspot.py).
+- Store API notes for the executor: `decide(..., now=)` takes an aware datetime;
+  `mark_executed` from `approved` works ONLY for draft_email (enforced in the condition);
+  `mark_failed` accepts `executing` or `approved`. ConflictError on update says
+  "condition failed (status or version changed)".
 
 ## Next steps
 1. Implement spec steps 1-7 in order, test-first. Parallel subagents only in worktrees.

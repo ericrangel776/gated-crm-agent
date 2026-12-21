@@ -11,14 +11,19 @@ Encoding rules:
 - Numbers read back become `int` when integral and `float` otherwise, at any depth
   (so `version` is an int, and a payload value written as 2.0 comes back as 2).
 - Nested None values (inside payload/detail) are kept as NULL and come back as None.
+
+Approval status changes (decide, mark_*) are conditional UpdateItems on
+(status, version): each bumps version by 1, so a caller holding an old version, or an
+item that moved on, gets ConflictError instead of a silent overwrite.
 """
 
 from __future__ import annotations
 
 import os
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlparse
 
 import boto3
@@ -29,7 +34,8 @@ from pydantic import ValidationError
 
 from agent.config import Settings
 from agent.errors import ConflictError, StoreError
-from agent.models import Approval, AuditEvent
+from agent.ids import utc_iso
+from agent.models import Approval, ApprovalStatus, AuditEvent
 
 if TYPE_CHECKING:
     from mypy_boto3_dynamodb import DynamoDBClient
@@ -101,12 +107,12 @@ def _deserialize(item: Mapping[str, Any]) -> dict[str, Any]:
     return {k: _from_dynamo(_deserializer.deserialize(v)) for k, v in item.items()}
 
 
-def _store_error(op: str, exc: Exception) -> StoreError:
+def _store_error(op: str, exc: Exception, conflict: str = "item already exists") -> StoreError:
     """Map a botocore error to StoreError. Only the error code/class goes in the message."""
     if isinstance(exc, ClientError):
         code = exc.response.get("Error", {}).get("Code", "Unknown")
         if code == "ConditionalCheckFailedException":
-            return ConflictError(f"DynamoDB {op}: item already exists")
+            return ConflictError(f"DynamoDB {op}: {conflict}")
         return StoreError(f"DynamoDB {op} failed: {code}")
     return StoreError(f"DynamoDB {op} failed: {type(exc).__name__}")
 
@@ -175,6 +181,84 @@ class Store:
             out.append(self._approval(item))
         return out
 
+    def decide(
+        self,
+        approval_id: str,
+        status: Literal["approved", "rejected"],
+        decided_by: str,
+        expected_version: int,
+        reason: str | None = None,
+        *,
+        now: datetime | None = None,
+    ) -> Approval:
+        """pending -> approved | rejected. ConflictError if the item is missing, not
+        pending, or not at `expected_version`."""
+        if status not in ("approved", "rejected"):
+            raise ValueError("a decision is 'approved' or 'rejected'")
+        if not decided_by.strip():
+            raise ValueError("decided_by must not be blank")
+        decided_at = utc_iso(now if now is not None else datetime.now(UTC))
+        return self._transition(
+            "decide",
+            approval_id,
+            expected_version,
+            to_status=status,
+            condition="(#s = :from)",
+            condition_values={":from": {"S": "pending"}},
+            set_fields={"decided_by": decided_by, "decided_at": decided_at, "reason": reason},
+        )
+
+    def mark_executing(self, approval_id: str, expected_version: int) -> Approval:
+        """approved -> executing. Set BEFORE any HubSpot write, so a retry never re-writes."""
+        return self._transition(
+            "mark_executing",
+            approval_id,
+            expected_version,
+            to_status="executing",
+            condition="(#s = :from)",
+            condition_values={":from": {"S": "approved"}},
+        )
+
+    def mark_executed(
+        self, approval_id: str, expected_version: int, result: Mapping[str, Any]
+    ) -> Approval:
+        """executing -> executed, or approved -> executed for draft_email only (nothing
+        is written for a draft, so it has no executing step)."""
+        return self._transition(
+            "mark_executed",
+            approval_id,
+            expected_version,
+            to_status="executed",
+            condition="(#s = :executing OR (#s = :approved AND #t = :draft))",
+            condition_names={"#t": "tool"},
+            condition_values={
+                ":executing": {"S": "executing"},
+                ":approved": {"S": "approved"},
+                ":draft": {"S": "draft_email"},
+            },
+            set_fields={"result": dict(result)},
+        )
+
+    def mark_failed(
+        self,
+        approval_id: str,
+        expected_version: int,
+        reason: str,
+        result: Mapping[str, Any] | None = None,
+    ) -> Approval:
+        """executing -> failed, or approved -> failed (payload refused before any write)."""
+        if not reason.strip():
+            raise ValueError("a failure needs a reason")
+        return self._transition(
+            "mark_failed",
+            approval_id,
+            expected_version,
+            to_status="failed",
+            condition="(#s = :executing OR #s = :approved)",
+            condition_values={":executing": {"S": "executing"}, ":approved": {"S": "approved"}},
+            set_fields={"reason": reason, "result": None if result is None else dict(result)},
+        )
+
     # audit log
 
     def append_event(self, event: AuditEvent) -> None:
@@ -213,6 +297,63 @@ class Store:
         return [self._event(i) for i in self._query("events_for_object", params, None)]
 
     # helpers
+
+    def _transition(
+        self,
+        op: str,
+        approval_id: str,
+        expected_version: int,
+        *,
+        to_status: ApprovalStatus,
+        condition: str,
+        condition_values: Mapping[str, Any],
+        condition_names: Mapping[str, str] | None = None,
+        set_fields: Mapping[str, Any] | None = None,
+    ) -> Approval:
+        """One guarded status change: SET status, version + 1 and `set_fields` (None
+        values skipped), only if the item exists, is at `expected_version` and matches
+        `condition`. Returns the item as stored after the update."""
+        if (
+            type(expected_version) is not int  # bool is an int subclass; refuse it
+            or expected_version < 1
+        ):
+            raise ValueError("expected_version must be an int >= 1")
+        names: dict[str, str] = {"#s": "status", "#v": "version", **(condition_names or {})}
+        values: dict[str, Any] = {
+            ":to": {"S": to_status},
+            ":one": {"N": "1"},
+            ":ver": {"N": str(expected_version)},
+            **condition_values,
+        }
+        sets = ["#s = :to", "#v = #v + :one"]
+        fields = {k: v for k, v in (set_fields or {}).items() if v is not None}
+        try:
+            for i, (name, value) in enumerate(fields.items()):
+                names[f"#f{i}"] = name
+                values[f":f{i}"] = _serializer.serialize(_to_dynamo(value))
+                sets.append(f"#f{i} = :f{i}")
+        except (TypeError, ArithmeticError) as exc:
+            raise StoreError(f"cannot encode item for DynamoDB: {type(exc).__name__}") from exc
+        try:
+            resp = self._client.update_item(
+                TableName=self._approvals,
+                Key={"approval_id": {"S": approval_id}},
+                UpdateExpression="SET " + ", ".join(sets),
+                ConditionExpression=(
+                    "attribute_exists(approval_id) AND #v = :ver AND " + condition
+                ),
+                ExpressionAttributeNames=names,
+                ExpressionAttributeValues=values,
+                ReturnValues="ALL_NEW",
+            )
+        except (ClientError, BotoCoreError) as exc:
+            raise _store_error(
+                op, exc, conflict="condition failed (status or version changed)"
+            ) from exc
+        attributes = resp.get("Attributes")
+        if not attributes:
+            raise StoreError(f"DynamoDB {op}: no item returned")
+        return self._approval(attributes)
 
     def _query(
         self, op: str, params: QueryInputTypeDef, limit: int | None
