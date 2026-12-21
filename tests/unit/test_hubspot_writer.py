@@ -11,13 +11,11 @@ from pathlib import Path
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
 
 from agent.config import Settings
 from agent.errors import ConfigError, HubSpotError, NotFoundError
 from agent.hubspot import HubSpotClient, HubSpotWriter
-from mock_hubspot.app import create_app
-from mock_hubspot.store import DEFAULT_FIXTURE
+from tests.mock_http import mock_hubspot_http
 
 TOKEN = "test-token"
 SECRET = "pat-na1-very-secret-value"
@@ -26,21 +24,17 @@ AGENT_DIR = Path(__file__).resolve().parents[2] / "agent"
 
 
 @pytest.fixture
-def mock_http(pinned_clock: Callable[[], datetime]) -> TestClient:
-    return TestClient(
-        create_app(DEFAULT_FIXTURE, clock=pinned_clock),
-        base_url="http://testserver",
-        headers={"Authorization": f"Bearer {TOKEN}"},
-    )
+def mock_http(pinned_clock: Callable[[], datetime]) -> httpx.Client:
+    return mock_hubspot_http(pinned_clock, TOKEN)
 
 
 @pytest.fixture
-def writer(mock_http: TestClient) -> HubSpotWriter:
+def writer(mock_http: httpx.Client) -> HubSpotWriter:
     return HubSpotWriter(mock_http)
 
 
 @pytest.fixture
-def reader(mock_http: TestClient) -> HubSpotClient:
+def reader(mock_http: httpx.Client) -> HubSpotClient:
     return HubSpotClient(mock_http)
 
 
@@ -73,6 +67,8 @@ def settings(token: str) -> Settings:
         region="us-east-1",
         approvals_table="approvals",
         audit_table="audit_log",
+        anthropic_api_key="",
+        anthropic_model="claude-opus-5-6",
     )
 
 

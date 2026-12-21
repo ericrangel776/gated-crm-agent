@@ -5,13 +5,11 @@ from datetime import datetime
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
 
 from agent.config import Settings
 from agent.errors import ConfigError, HubSpotError, NotFoundError
 from agent.hubspot import HubSpotClient
-from mock_hubspot.app import create_app
-from mock_hubspot.store import DEFAULT_FIXTURE
+from tests.mock_http import mock_hubspot_http
 
 TOKEN = "test-token"
 SECRET = "pat-na1-very-secret-value"
@@ -19,11 +17,7 @@ SECRET = "pat-na1-very-secret-value"
 
 @pytest.fixture
 def hubspot(pinned_clock: Callable[[], datetime]) -> HubSpotClient:
-    http = TestClient(
-        create_app(DEFAULT_FIXTURE, clock=pinned_clock),
-        base_url="http://testserver",
-        headers={"Authorization": f"Bearer {TOKEN}"},
-    )
+    http = mock_hubspot_http(pinned_clock, TOKEN)
     return HubSpotClient(http)
 
 
@@ -54,6 +48,8 @@ def settings(token: str) -> Settings:
         region="us-east-1",
         approvals_table="approvals",
         audit_table="audit_log",
+        anthropic_api_key="",
+        anthropic_model="claude-opus-5-6",
     )
 
 
@@ -125,7 +121,7 @@ def test_unknown_id_raises_not_found(hubspot):
 
 
 def test_missing_auth_raises_hubspot_error_with_category(pinned_clock):
-    http = TestClient(create_app(DEFAULT_FIXTURE, clock=pinned_clock), base_url="http://testserver")
+    http = mock_hubspot_http(pinned_clock, token=None)
     with pytest.raises(HubSpotError) as exc:
         HubSpotClient(http).get_object("deals", "1001")
     assert exc.value.status == 401
