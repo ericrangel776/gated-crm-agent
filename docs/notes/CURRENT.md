@@ -17,7 +17,7 @@ GATED tools only queue a pending approval. No Claude API, no approve/execute.
 - [x] `uv run pytest -q -m "not integration"` (415 passed after verifier fixes)
 - [x] `docker compose up -d --build --wait && uv run python scripts/seed.py && uv run pytest -q -m integration` (17 passed, rerun 17 passed)
 - [x] Verifier subagent findings fixed test-first or written up here (see Verifier pass)
-- [ ] `git log main.. --format='%an %b' | grep -iE 'co-authored-by|anthropic|claude'` prints nothing
+- [x] `git log main.. --format='%an %b' | grep -iE 'co-authored-by|anthropic|claude'` prints nothing (6 commits, all Eric Rangel)
 
 ## tried
 - Parallel subagents in ONE checkout: EXPECTED each scoped check green while others work;
