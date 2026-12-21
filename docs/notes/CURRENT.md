@@ -9,16 +9,16 @@ proposed CI. No agent logic.
 ## Constraints
 - Leave .claude/ alone. No .env. No network outside localhost.
 - No DELETE or send endpoints anywhere. Commits as Eric Rangel, no Claude attribution.
-- Docker Desktop is not installed yet: steps 9-10 (Dockerfile, compose, integration test)
-  are held until it is.
+- Docker Desktop is installed per-user at AppData/Local/Programs/DockerDesktop. Shells
+  started before the install need `resources/bin` added to PATH (or restart the app).
 
 ## done_when
-- [ ] `uv sync --frozen`
-- [ ] `uv run ruff check . && uv run ruff format --check . && uv run mypy`
-- [ ] `uv run pytest -q -m "not integration"`
-- [ ] `docker compose up -d --build --wait` (blocked: no Docker)
-- [ ] `uv run python scripts/seed.py` twice (blocked: no Docker)
-- [ ] `uv run pytest -q -m integration` (blocked: no Docker)
+- [x] `uv sync --frozen`
+- [x] `uv run ruff check . && uv run ruff format --check . && uv run mypy`
+- [x] `uv run pytest -q -m "not integration"` (250 passed)
+- [x] `docker compose up -d --build --wait` (all three services up, two healthy)
+- [x] `uv run python scripts/seed.py` twice (second run leaves tables as-is)
+- [x] `uv run pytest -q -m integration` (6 passed)
 - [ ] `git log --format='%b' | grep -iE 'co-authored-by|anthropic'` prints nothing
 
 ## tried
@@ -26,6 +26,11 @@ proposed CI. No agent logic.
   SAW 142 no-untyped-call errors. Fix: tests override also sets disallow_untyped_calls = false.
 - Method named `list` on CrmStore: SAW mypy "not valid as a type" for later list[...]
   annotations in the class. Fix: `builtins.list[...]` inside the class body.
+
+- Verifier pass found 4 bugs, all fixed test-first (tests/unit/test_mock_edge_inputs.py):
+  out-of-range epoch dates gave a plain 500; PATCH could overwrite hs_object_id and
+  create dates; seed.py took ~5 min to give up (botocore retries + 60 s connect timeout);
+  non-ASCII digits and 214.0 were accepted as ids/cursors/type ids.
 
 ## Fixture facts
 - Stale open deals at pinned clock 2026-12-01T12:00Z: 1002, 1003, 1005, 1008, 1010, 1013.
