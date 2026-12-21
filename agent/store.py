@@ -15,6 +15,14 @@ Encoding rules:
 Approval status changes (decide, mark_*) are conditional UpdateItems on
 (status, version): each bumps version by 1, so a caller holding an old version, or an
 item that moved on, gets ConflictError instead of a silent overwrite.
+
+Lost replies: botocore resends a request whose reply was lost, and the resend then fails
+its condition because of our own first attempt. DynamoDB returns the stored item with that
+failure, so we can tell it is ours:
+- a status change stores a token unique to the call (`transition_id`). Same token -> ours.
+  Never compare status or decided_by instead: two identical requests would both "win",
+  and both would write to HubSpot.
+- an insert has a ULID in its key, so a stored item equal to the one we sent is ours.
 """
 
 from __future__ import annotations
@@ -36,7 +44,7 @@ from pydantic_core import PydanticSerializationError
 
 from agent.config import Settings
 from agent.errors import ConflictError, StoreError
-from agent.ids import utc_iso
+from agent.ids import new_ulid, utc_iso
 from agent.models import Approval, ApprovalStatus, AuditEvent
 
 if TYPE_CHECKING:
@@ -121,13 +129,31 @@ def _store_error(op: str, exc: Exception, conflict: str = "item already exists")
     return StoreError(f"DynamoDB {op} failed: {type(exc).__name__}")
 
 
+def _conflicting_item(exc: Exception) -> Mapping[str, Any] | None:
+    """The stored item, if `exc` is a failed condition on an item that exists."""
+    if not isinstance(exc, ClientError):
+        return None
+    response: Mapping[str, Any] = exc.response
+    if response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+        return None
+    return response.get("Item") or None
+
+
 class Store:
     """Approval queue and audit log on DynamoDB (low-level client)."""
 
-    def __init__(self, client: DynamoDBClient, approvals_table: str, audit_table: str) -> None:
+    def __init__(
+        self,
+        client: DynamoDBClient,
+        approvals_table: str,
+        audit_table: str,
+        *,
+        new_token: Callable[[], str] = new_ulid,
+    ) -> None:
         self._client = client
         self._approvals = approvals_table
         self._audit = audit_table
+        self._new_token = new_token
 
     @classmethod
     def from_settings(cls, s: Settings) -> Store:
@@ -145,16 +171,13 @@ class Store:
     # approvals
 
     def put_approval(self, approval: Approval) -> None:
-        """Write a new approval. ConflictError if approval_id already exists."""
-        item = _serialize(approval.model_dump())
-        try:
-            self._client.put_item(
-                TableName=self._approvals,
-                Item=item,
-                ConditionExpression="attribute_not_exists(approval_id)",
-            )
-        except (ClientError, BotoCoreError) as exc:
-            raise _store_error("put_approval", exc) from exc
+        """Write a new approval. ConflictError if approval_id exists with other content."""
+        self._insert(
+            "put_approval",
+            self._approvals,
+            approval.model_dump(),
+            "attribute_not_exists(approval_id)",
+        )
 
     def get_approval(self, approval_id: str) -> Approval | None:
         try:
@@ -266,16 +289,13 @@ class Store:
     # audit log
 
     def append_event(self, event: AuditEvent) -> None:
-        """Append one event. ConflictError if (run_id, sk) already exists."""
-        item = _serialize(event.model_dump())
-        try:
-            self._client.put_item(
-                TableName=self._audit,
-                Item=item,
-                ConditionExpression="attribute_not_exists(run_id) AND attribute_not_exists(sk)",
-            )
-        except (ClientError, BotoCoreError) as exc:
-            raise _store_error("append_event", exc) from exc
+        """Append one event. ConflictError if (run_id, sk) exists with other content."""
+        self._insert(
+            "append_event",
+            self._audit,
+            event.model_dump(),
+            "attribute_not_exists(run_id) AND attribute_not_exists(sk)",
+        )
 
     def events_for_run(self, run_id: str) -> list[AuditEvent]:
         """All events of one run, sk ascending."""
@@ -302,6 +322,21 @@ class Store:
 
     # helpers
 
+    def _insert(self, op: str, table: str, data: Mapping[str, Any], condition: str) -> None:
+        """Conditional put. Finding exactly our own item already stored is success."""
+        item = _serialize(data)
+        try:
+            self._client.put_item(
+                TableName=table,
+                Item=item,
+                ConditionExpression=condition,
+                ReturnValuesOnConditionCheckFailure="ALL_OLD",
+            )
+        except (ClientError, BotoCoreError) as exc:
+            stored = _conflicting_item(exc)
+            if stored is None or _deserialize(stored) != _deserialize(item):
+                raise _store_error(op, exc) from exc
+
     def _transition(
         self,
         op: str,
@@ -317,19 +352,26 @@ class Store:
         """One guarded status change: SET status, version + 1 and `set_fields` (None
         values skipped), only if the item exists, is at `expected_version` and matches
         `condition`. Returns the item as stored after the update."""
+        token = self._new_token()  # one per call, so a botocore resend carries the same one
         if (
             type(expected_version) is not int  # bool is an int subclass; refuse it
             or expected_version < 1
         ):
             raise ValueError("expected_version must be an int >= 1")
-        names: dict[str, str] = {"#s": "status", "#v": "version", **(condition_names or {})}
+        names: dict[str, str] = {
+            "#s": "status",
+            "#v": "version",
+            "#tok": "transition_id",
+            **(condition_names or {}),
+        }
         values: dict[str, Any] = {
             ":to": {"S": to_status},
             ":one": {"N": "1"},
             ":ver": {"N": str(expected_version)},
+            ":tok": {"S": token},
             **condition_values,
         }
-        sets = ["#s = :to", "#v = #v + :one"]
+        sets = ["#s = :to", "#v = #v + :one", "#tok = :tok"]
         fields = {k: v for k, v in (set_fields or {}).items() if v is not None}
         try:
             for i, (name, value) in enumerate(fields.items()):
@@ -349,8 +391,12 @@ class Store:
                 ExpressionAttributeNames=names,
                 ExpressionAttributeValues=values,
                 ReturnValues="ALL_NEW",
+                ReturnValuesOnConditionCheckFailure="ALL_OLD",
             )
         except (ClientError, BotoCoreError) as exc:
+            stored = _conflicting_item(exc)
+            if stored is not None and stored.get("transition_id") == {"S": token}:
+                return self._approval(stored)
             raise _store_error(
                 op, exc, conflict="condition failed (status or version changed)"
             ) from exc

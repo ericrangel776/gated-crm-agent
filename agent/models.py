@@ -52,6 +52,8 @@ class Approval(BaseModel):
     version: int = Field(default=1, ge=1)
     reason: str | None = None
     result: dict[str, Any] | None = None
+    # Which Store call made the last status change (see agent/store.py). Not a credential.
+    transition_id: str | None = None
 
 
 class AuditEvent(BaseModel):

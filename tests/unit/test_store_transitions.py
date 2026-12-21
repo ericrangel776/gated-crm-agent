@@ -22,6 +22,7 @@ AUDIT = "audit_t"
 AID = "01JFX3APPROVAL000000000000"
 NOW = datetime(2026, 12, 21, 16, 0, 0, 250000, tzinfo=UTC)
 NOW_ISO = "2026-12-21T16:00:00.250Z"
+TOKEN = "01JTOKEN000000000000000000"
 BASE_CONDITION = "attribute_exists(approval_id) AND #v = :ver AND "
 
 
@@ -44,7 +45,7 @@ def stub(client: Any) -> Iterator[Stubber]:
 
 @pytest.fixture
 def store(client: Any) -> Store:
-    return Store(client, APPROVALS, AUDIT)
+    return Store(client, APPROVALS, AUDIT, new_token=lambda: TOKEN)
 
 
 def _item(status: str, version: int, **extra: Any) -> dict[str, Any]:
@@ -71,17 +72,19 @@ def _expect_update(
     condition: str,
     returned: dict[str, Any],
 ) -> None:
+    """Every transition also stores its token and asks for the item on a failed condition."""
     stub.add_response(
         "update_item",
         {"Attributes": returned},
         {
             "TableName": APPROVALS,
             "Key": {"approval_id": {"S": AID}},
-            "UpdateExpression": "SET " + ", ".join(sets),
+            "UpdateExpression": "SET " + ", ".join([*sets[:2], "#tok = :tok", *sets[2:]]),
             "ConditionExpression": BASE_CONDITION + condition,
-            "ExpressionAttributeNames": names,
-            "ExpressionAttributeValues": values,
+            "ExpressionAttributeNames": {**names, "#tok": "transition_id"},
+            "ExpressionAttributeValues": {**values, ":tok": {"S": TOKEN}},
             "ReturnValues": "ALL_NEW",
+            "ReturnValuesOnConditionCheckFailure": "ALL_OLD",
         },
     )
 
@@ -300,3 +303,55 @@ def test_unencodable_result_is_store_error_without_calling_dynamodb(
 ) -> None:
     with pytest.raises(StoreError):
         store.mark_executed(AID, 3, {"bad": float("nan")})
+
+
+# ------------------------------------------------------------------ resent requests (F8)
+# botocore resends a request whose reply was lost; the resend then fails the condition
+# because of our own first attempt. Only the token tells that apart from a real race.
+
+
+def _condition_failed(stub: Stubber, op: str, item: dict[str, Any] | None) -> None:
+    stub.add_client_error(
+        op,
+        service_error_code="ConditionalCheckFailedException",
+        modeled_fields=None if item is None else {"Item": item},
+    )
+
+
+def test_failed_condition_with_own_token_is_success(store: Store, stub: Stubber) -> None:
+    stored = _item("approved", 2, decided_by={"S": "eric"}, transition_id={"S": TOKEN})
+    _condition_failed(stub, "update_item", stored)
+    got = store.decide(AID, "approved", "eric", 1, now=NOW)
+    assert (got.status, got.version, got.transition_id) == ("approved", 2, TOKEN)
+
+
+@pytest.mark.parametrize(
+    "token", [{}, {"transition_id": {"S": "01JOTHER"}}], ids=["no token", "other token"]
+)
+def test_identical_decision_without_own_token_is_conflict(
+    store: Store, stub: Stubber, token: dict[str, Any]
+) -> None:
+    same = _item("approved", 2, decided_by={"S": "eric"}, decided_at={"S": NOW_ISO}, **token)
+    _condition_failed(stub, "update_item", same)
+    with pytest.raises(ConflictError):
+        store.decide(AID, "approved", "eric", 1, now=NOW)
+
+
+def test_failed_condition_on_missing_item_is_conflict(store: Store, stub: Stubber) -> None:
+    _condition_failed(stub, "update_item", None)
+    with pytest.raises(ConflictError):
+        store.mark_executing(AID, 2)
+
+
+def test_each_transition_uses_a_new_token() -> None:
+    sent: list[str] = []
+
+    class Recorder:
+        def update_item(self, **kw: Any) -> dict[str, Any]:
+            sent.append(kw["ExpressionAttributeValues"][":tok"]["S"])
+            return {"Attributes": _item("executing", 3)}
+
+    store = Store(Recorder(), APPROVALS, AUDIT)  # type: ignore[arg-type]
+    store.mark_executing(AID, 2)
+    store.mark_executing(AID, 2)
+    assert len(set(sent)) == 2
