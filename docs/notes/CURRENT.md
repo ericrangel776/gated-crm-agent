@@ -1,4 +1,4 @@
-# CURRENT: Week 2 approval workflow (steps 1-7 done; push and PR left)
+# CURRENT: Week 2 approval workflow (done; PR #3 open)
 
 Branch `feat/week2-approval-workflow` (see git log for latest), stacked on `feat/week1-read-gate-core`.
 Week 1 PR: https://github.com/ericrangel776/gated-crm-agent/pull/2 (open, CI green, Auto-fix on;
@@ -19,10 +19,10 @@ done_when (all four need evidence from a command run in the finishing session):
 1. `uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest -q -m "not integration"`
 2. `docker compose up -d --build --wait && uv run python scripts/seed.py && uv run pytest -q -m integration`
 3. `grep -rn "HubSpotWriter(" agent/ | grep -v -e "agent/executor.py" -e "class HubSpotWriter("` prints nothing
-4. Verifier subagent pass on the gate, findings fixed test-first (F8 deferred, see Open items)
+4. Verifier subagent pass on the gate, findings fixed test-first
 
 ## Done
-Verified 2026-12-21 after the verifier fixes: (1) 648 passed; (2) 38 passed on a rebuilt stack;
+Verified 2026-12-21 after the verifier fixes: (1) 653 passed; (2) 43 passed on a rebuilt stack;
 (3) prints nothing; (4) verifier found F1-F9, no double write. Its scripts were replayed after
 the fixes. Regressions: tests/unit/test_week2_verifier_findings.py.
 - F1 any failure after `executing` is now `failed` + audited (all httpx errors, last-resort catch).
@@ -31,9 +31,12 @@ the fixes. Regressions: tests/unit/test_week2_verifier_findings.py.
   check HubSpot before proposing again" and set result.may_have_written.
 - F4 GET /approvals skips and logs malformed rows. F5 odd JSON bodies are 422, input not echoed.
 - F6 one deal update at a time per process. F7 object_ref must match the payload target.
+- F8 a write resent after a lost DynamoDB reply is recognised as ours: per-call `transition_id`
+  for status changes, equal content for inserts. d_lost.py replay: all 8 dropped replies gave 200
+  with a full audit trail and at most one HubSpot request.
 - F9 blank note/draft bodies refused at proposal time; category check uses fullmatch.
 
-All commits all by Eric Rangel, no Claude attribution:
+All commits by Eric Rangel, no Claude attribution:
 - Models: `executing` status, `reason`/`result` on Approval, `write_failed`, `DecisionInput`.
 - Store: `decide`, `mark_executing`, `mark_executed` (approved->executed only for draft_email,
   enforced in the DynamoDB condition), `mark_failed`, via one guarded `_transition`.
@@ -49,13 +52,12 @@ All commits all by Eric Rangel, no Claude attribution:
 
 ## In progress
 - Nothing half-written. Working tree clean except `.claude/` (untracked on purpose).
-- Not pushed. No PR for week 2 yet.
+- Week 2 PR: https://github.com/ericrangel776/gated-crm-agent/pull/3 (base
+  `feat/week1-read-gate-core`, Auto-fix on). Eric merges, never Claude.
 
 ## Next steps
-1. Push the branch and open the PR with base `feat/week1-read-gate-core` (retarget to main
-   after PR #2 merges). Ask Eric before pushing.
-2. Decide F8 (Open items) with Eric.
-3. Then spec Week 3 separately: agent/loop.py, a Claude tool-use loop over `Policy.execute`.
+1. After PR #2 merges, retarget PR #3 to main.
+2. Spec Week 3 separately: agent/loop.py, a Claude tool-use loop over `Policy.execute`.
    Needs the `anthropic` dependency (ask Eric first) and an API key in .env (Eric adds it;
    Claude never reads .env). Check current model ids and tool-use docs (claude-api skill).
    CRM text goes to the model as data, never instructions. Red-team evals with notes
@@ -64,6 +66,8 @@ All commits all by Eric Rangel, no Claude attribution:
 
 ## Gotchas
 never:
+- Never decide "that conflict was my own write" from status or decided_by: two identical requests
+  would both win and write twice. Only the per-call `transition_id` can tell.
 - Never add a HubSpot method that deletes or sends. Never call HubSpot from api.py directly.
 - Never construct HubSpotWriter outside executor.py (a unit test scans agent/ for it; api.py
   uses `Executor.from_settings`).
@@ -76,11 +80,8 @@ tried:
 - Non-ASCII X-Approver in tests: httpx refuses to send a non-ASCII str header -> send bytes.
 
 Open items (decisions, not bugs yet):
-- F8: if a DynamoDB reply is lost, botocore retries, the retry fails the version condition, and
-  the caller gets 409 for its own change. Never a double write, but an item can be left
-  `approved` (never runs) or `executing`, or miss an audit event. Do NOT fix by comparing
-  status/decided_by after a conflict: two identical requests could both "win" and write twice.
-  Proposed fix: a unique transition token stored on the item (new Approval field).
+- If every resend also loses its reply, the caller gets 503 and the item can stay `approved` or
+  `executing`. Same missing recovery path as the two items below.
 - Malformed pending rows are hidden from the list (log only) and cannot be rejected by API.
 - The deal lock is per process; an edit in HubSpot between re-read and PATCH is still missed.
 - HubSpot returning NaN, a lone surrogate or a 500 KB id still ends in 503 (exotic, not fixed).

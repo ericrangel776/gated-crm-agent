@@ -70,6 +70,13 @@ message ("DynamoDB decide: condition failed (status or version changed)").
 A missing item on update -> condition fails -> callers check `get_approval` first and
 return 404, so a ConflictError always means a real race.
 
+Lost replies (added 2026-12-21, verifier F8): botocore resends a request whose reply was lost,
+and the resend fails the condition because of our own first attempt. Each transition stores a
+token unique to the call (`Approval.transition_id`) and asks DynamoDB to return the item when
+the condition fails; the same token means the write was ours, so it succeeds. Inserts have a
+ULID in the key, so a stored item equal to the one sent is ours. Status and `decided_by` are
+never compared: two identical requests would both win.
+
 ### B. `agent/hubspot.py` — `HubSpotWriter`
 A separate class, so `CrmReader` and `Policy` stay read-only. It shares the client's
 transport, error mapping and token redaction (factor `_send`, `_error`, `_redact` into a
