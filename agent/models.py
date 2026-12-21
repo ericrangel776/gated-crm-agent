@@ -19,7 +19,9 @@ from pydantic import (
 )
 from pydantic_core import PydanticCustomError
 
-ApprovalStatus = Literal["pending", "approved", "rejected", "executed", "failed"]
+# pending -> rejected | approved -> executing -> executed | failed
+# draft_email skips executing: approved -> executed (nothing is sent).
+ApprovalStatus = Literal["pending", "approved", "rejected", "executing", "executed", "failed"]
 GatedTool = Literal["propose_note", "propose_deal_update", "draft_email"]
 EventType = Literal[
     "tool_call",
@@ -28,6 +30,7 @@ EventType = Literal[
     "approval_requested",
     "approval_decided",
     "write_executed",
+    "write_failed",
 ]
 
 
@@ -47,6 +50,8 @@ class Approval(BaseModel):
     decided_by: str | None = None
     decided_at: str | None = None
     version: int = Field(default=1, ge=1)
+    reason: str | None = None
+    result: dict[str, Any] | None = None
 
 
 class AuditEvent(BaseModel):
@@ -221,3 +226,23 @@ class DraftEmailInput(BaseModel):
     contact_id: CrmId
     subject: Subject
     body: NoteBody
+
+
+# ---------------------------------------------------------------- approval decisions
+
+DecisionReason = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
+
+
+class DecisionInput(BaseModel):
+    """Body of POST /approvals/{id}/approve and /reject. The approver comes from the
+    X-Approver header, never from the body, so `decided_by` is not a field here."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    expected_version: int = Field(ge=1)
+    reason: DecisionReason | None = None
+
+    @field_validator("reason")
+    @classmethod
+    def _blank_is_none(cls, value: str | None) -> str | None:
+        return value or None

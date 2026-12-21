@@ -1,4 +1,4 @@
-# CURRENT: Week 2 approval workflow (spec written, not started in code)
+# CURRENT: Week 2 approval workflow (step 1 of 7 done)
 
 Branch: feat/week2-approval-workflow, stacked on feat/week1-read-gate-core.
 Week 1 PR: https://github.com/ericrangel776/gated-crm-agent/pull/2 (open, CI green, Auto-fix on;
@@ -29,7 +29,9 @@ HubSpot exactly once via a writer that can only create notes and patch deals.
 - Week 2 spec written and decisions recorded.
 
 ## In progress
-- Nothing in code yet. Next: spec step 1 (models).
+- Step 1 done (models: `executing`, `reason`, `result`, `write_failed`,
+  `DecisionInput`; tests/unit/test_week2_models.py). Unit check 434 passed. Next: step 2
+  (store `_transition`, `decide`, `mark_*`).
 
 ## Next steps
 1. Implement spec steps 1-7 in order, test-first. Parallel subagents only in worktrees.
