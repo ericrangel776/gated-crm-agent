@@ -1,0 +1,51 @@
+[project]
+name = "gated-crm-agent"
+version = "0.1.0"
+description = "A Claude agent inside HubSpot: reads freely, every write waits for human approval."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "boto3>=1.45.5",
+    "fastapi>=0.168.4",
+    "httpx>=0.29.0",
+    "uvicorn[standard]>=0.58.0",
+]
+
+[dependency-groups]
+dev = [
+    "boto3-stubs[dynamodb]>=1.45.5",
+    "mypy>=2.5.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.8",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+extend-exclude = [".claude", "dashboard", "infra"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "PTH", "LOG", "T20"]
+
+[tool.ruff.lint.per-file-ignores]
+"scripts/**" = ["T20"]
+
+[tool.mypy]
+strict = true
+files = ["agent", "mock_hubspot", "scripts", "tests"]
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["tests.*"]
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+disallow_untyped_calls = false
+
+[tool.pytest.ini_options]
+addopts = "-ra --strict-markers --cov=agent --cov=mock_hubspot --cov-report=term-missing"
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = ["integration: needs the docker compose stack (docker compose up)"]
