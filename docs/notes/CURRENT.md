@@ -1,6 +1,6 @@
-# CURRENT: Week 2 approval workflow (steps 1-6 of 7 done; verifier pass left)
+# CURRENT: Week 2 approval workflow (steps 1-7 done; push and PR left)
 
-Branch `feat/week2-approval-workflow` (latest 1c7cd4b), stacked on `feat/week1-read-gate-core`.
+Branch `feat/week2-approval-workflow` (see git log for latest), stacked on `feat/week1-read-gate-core`.
 Week 1 PR: https://github.com/ericrangel776/gated-crm-agent/pull/2 (open, CI green, Auto-fix on;
 Eric merges, never Claude). Spec: docs/specs/week2-approval-workflow.md (Eric's decisions table).
 History: docs/notes/archive/2026-12-21-week2-approval-workflow-steps1-6.md (step-by-step log),
@@ -19,11 +19,21 @@ done_when (all four need evidence from a command run in the finishing session):
 1. `uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest -q -m "not integration"`
 2. `docker compose up -d --build --wait && uv run python scripts/seed.py && uv run pytest -q -m integration`
 3. `grep -rn "HubSpotWriter(" agent/ | grep -v -e "agent/executor.py" -e "class HubSpotWriter("` prints nothing
-4. Verifier subagent pass on the gate, findings fixed test-first  <- NOT DONE
+4. Verifier subagent pass on the gate, findings fixed test-first (F8 deferred, see Open items)
 
 ## Done
-Verified 2026-12-21: (1) 599 passed; (2) 38 passed, rerun 38 passed; (3) prints nothing.
-6 commits, all by Eric Rangel, no Claude attribution:
+Verified 2026-12-21 after the verifier fixes: (1) 648 passed; (2) 38 passed on a rebuilt stack;
+(3) prints nothing; (4) verifier found F1-F9, no double write. Its scripts were replayed after
+the fixes. Regressions: tests/unit/test_week2_verifier_findings.py.
+- F1 any failure after `executing` is now `failed` + audited (all httpx errors, last-resort catch).
+- F2 the attempt is audited even if `mark_failed` fails; if the audit fails, ids are logged.
+- F3 unknown outcomes (timeout after send, 5xx, unreadable 2xx) say "may have been written:
+  check HubSpot before proposing again" and set result.may_have_written.
+- F4 GET /approvals skips and logs malformed rows. F5 odd JSON bodies are 422, input not echoed.
+- F6 one deal update at a time per process. F7 object_ref must match the payload target.
+- F9 blank note/draft bodies refused at proposal time; category check uses fullmatch.
+
+All commits all by Eric Rangel, no Claude attribution:
 - Models: `executing` status, `reason`/`result` on Approval, `write_failed`, `DecisionInput`.
 - Store: `decide`, `mark_executing`, `mark_executed` (approved->executed only for draft_email,
   enforced in the DynamoDB condition), `mark_failed`, via one guarded `_transition`.
@@ -42,16 +52,10 @@ Verified 2026-12-21: (1) 599 passed; (2) 38 passed, rerun 38 passed; (3) prints 
 - Not pushed. No PR for week 2 yet.
 
 ## Next steps
-1. Bring the stack up (see Gotchas for Docker PATH), run done_when 1-3 once to confirm green.
-2. Run the `verifier` subagent. Give it: the Goal + Constraints above, the spec's Edge cases
-   table, and ask it to try to break the gate: approve paths that write twice, writes that
-   skip `executing`, stale checks that miss, payload tampering in DynamoDB, any route or
-   method that can delete/send, error bodies leaking text, X-Approver bypasses.
-3. Fix each real finding test-first (failing test, then fix). Put regressions in
-   tests/unit/test_week2_verifier_findings.py. Re-run done_when 1-3.
-4. Push the branch and open the PR with base `feat/week1-read-gate-core` (retarget to main
+1. Push the branch and open the PR with base `feat/week1-read-gate-core` (retarget to main
    after PR #2 merges). Ask Eric before pushing.
-5. Then spec Week 3 separately: agent/loop.py, a Claude tool-use loop over `Policy.execute`.
+2. Decide F8 (Open items) with Eric.
+3. Then spec Week 3 separately: agent/loop.py, a Claude tool-use loop over `Policy.execute`.
    Needs the `anthropic` dependency (ask Eric first) and an API key in .env (Eric adds it;
    Claude never reads .env). Check current model ids and tool-use docs (claude-api skill).
    CRM text goes to the model as data, never instructions. Red-team evals with notes
@@ -72,6 +76,14 @@ tried:
 - Non-ASCII X-Approver in tests: httpx refuses to send a non-ASCII str header -> send bytes.
 
 Open items (decisions, not bugs yet):
+- F8: if a DynamoDB reply is lost, botocore retries, the retry fails the version condition, and
+  the caller gets 409 for its own change. Never a double write, but an item can be left
+  `approved` (never runs) or `executing`, or miss an audit event. Do NOT fix by comparing
+  status/decided_by after a conflict: two identical requests could both "win" and write twice.
+  Proposed fix: a unique transition token stored on the item (new Approval field).
+- Malformed pending rows are hidden from the list (log only) and cannot be rejected by API.
+- The deal lock is per process; an edit in HubSpot between re-read and PATCH is still missed.
+- HubSpot returning NaN, a lone surrogate or a 500 KB id still ends in 503 (exotic, not fixed).
 - If auditing a decision fails, the item stays `approved` and nothing executes it (no write
   without an audit record). No recovery path.
 - An item stuck in `executing` (crash mid-write) is never re-run; no recovery UI yet.
@@ -84,6 +96,8 @@ Open items (decisions, not bugs yet):
 Environment and tooling:
 - Docker Desktop is per-user: `export PATH="$PATH:/c/Users/crisi/AppData/Local/Programs/DockerDesktop/resources/bin"`.
 - Code changes reach the compose `agent` container only after `docker compose up -d --build`.
+- Integration can run as two parallel processes: test_store_dynamo.py alone, and the rest
+  together (they share the mock). Give each its own COVERAGE_FILE.
 - Parallel subagents in ONE checkout trip the Stop hook (whole-repo check on half-built
   modules). Use worktrees, or wait for every agent before ending the turn.
 - Python pinned 3.12: no `typing.get_protocol_members`; use `Proto.__protocol_attrs__`.

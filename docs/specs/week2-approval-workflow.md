@@ -148,6 +148,11 @@ in tests).
 | Deal deleted since proposal | Reader 404 -> `failed` / `hubspot: NOT_FOUND`, no PATCH. |
 | Note target deal/contact no longer exists | HubSpot 4xx -> `failed`. |
 | Stored payload tampered (extra keys, new property) | Re-validation fails -> `failed`, no HTTP. |
+| Write outcome unknown: timeout after sending, 5xx, unreadable 2xx (verifier F3) | `failed`, reason says "may have been written: check HubSpot before proposing again", `result.may_have_written` true. |
+| `mark_failed` fails (store down) (F2) | Item stays `executing`, `write_failed` audited with `status_update_failed`; 503. |
+| Two updates of one deal approved together (F6) | They run one at a time per process; the second is `failed` / stale. |
+| `object_ref` does not match the payload target (F7) | `failed` / invalid payload, no HTTP. |
+| Malformed pending item (F4) | Skipped and logged by `GET /approvals`; 503 by id. |
 | `draft_email` approved | `executed` with the draft note; no HTTP call at all (test asserts zero requests). |
 | Reject with no reason | Allowed, `reason` None. |
 | CRM text in payload with injection (notes 3038-3040) | Treated as data; written verbatim if a human approved it. Executor never interprets it. |
