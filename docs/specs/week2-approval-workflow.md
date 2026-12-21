@@ -116,8 +116,10 @@ with `approval_id`, `tool`, `object_ref`, `run_id` = the approval's `run_id`,
 `actor` = the approver.
 
 ### D. `agent/api.py` — endpoints
-Integration tests drive the app with FastAPI `TestClient` wired to the real stack
-(DynamoDB Local + mock HubSpot); the compose `agent` container is not required.
+Integration tests (tests/integration/test_approval_stack.py) call the compose `agent`
+container over real HTTP (uvicorn, dependencies built from its env). Compose gives it a
+placeholder `HUBSPOT_TOKEN` that only the mock accepts. (Changed 2026-12-21 from
+TestClient once the container had a token: this tests the real wiring.)
 Dependencies via FastAPI `Depends` (store, executor built from `Settings`; overridable
 in tests).
 - `GET /approvals?status=pending&limit=50` -> `{"results": [Approval...]}`. Any other
@@ -176,4 +178,5 @@ with step 1 merged first (shared contract).
     deal still has the changed value.
   - two concurrent approves (threads) -> exactly one 200, one 409, exactly one note.
   - draft_email approve -> `executed`, and the mock's notes/deals are unchanged.
-- `grep -rn "HubSpotWriter(" agent/ | grep -v executor.py` -> no output.
+- `grep -rn "HubSpotWriter(" agent/ | grep -v -e "agent/executor.py" -e "class HubSpotWriter("` -> no output.
+  (Corrected 2026-12-21: the first version also matched the class definition.)

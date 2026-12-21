@@ -1,4 +1,4 @@
-# CURRENT: Week 2 approval workflow (steps 1-5 of 7 done)
+# CURRENT: Week 2 approval workflow (steps 1-6 of 7 done; verifier pass left)
 
 Branch: feat/week2-approval-workflow, stacked on feat/week1-read-gate-core.
 Week 1 PR: https://github.com/ericrangel776/gated-crm-agent/pull/2 (open, CI green, Auto-fix on;
@@ -21,7 +21,7 @@ HubSpot exactly once via a writer that can only create notes and patch deals.
 ## done_when
 - `uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest -q -m "not integration"` passes
 - `docker compose up -d --build --wait && uv run python scripts/seed.py && uv run pytest -q -m integration` passes, incl. tests/integration/test_approval_stack.py (approve->note exists; reject->unchanged; stale->failed; concurrent approves->one 200, one 409, one note; draft_email->no write)
-- `grep -rn "HubSpotWriter(" agent/ | grep -v executor.py` prints nothing
+- `grep -rn "HubSpotWriter(" agent/ | grep -v -e "agent/executor.py" -e "class HubSpotWriter("` prints nothing (first version matched the class line; fixed)
 - Verifier subagent pass on the gate, findings fixed test-first
 
 ## Done
@@ -50,12 +50,18 @@ HubSpot exactly once via a writer that can only create notes and patch deals.
   a HubSpot token); tests/unit/test_api.py, 49 tests). 2026-12-21: unit 599 passed.
   Probed the rebuilt compose `agent` container with httpx: reject 200 -> again 409 with
   current item; approve 503 "HubSpot is not configured", item stays pending.
-- Open: compose `agent` service has no HUBSPOT_TOKEN, so approve can't execute in the
-  container. Ask Eric before adding a mock-only placeholder token to docker-compose.yml.
-  Step 6 tests use TestClient wired to the stack, so they don't need it.
+- docker-compose.yml: agent gets `HUBSPOT_TOKEN: mock-local-token` (Eric OK'd 2026-12-21;
+  mock accepts any bearer). Approve now executes in the container.
+- Step 6 done: tests/integration/test_approval_stack.py (9 tests, real HTTP to :8080):
+  approve note -> note in mock + 3 audit events; deal update patched; reject -> mock
+  unchanged; stale -> failed, newer value kept; draft_email -> nothing written; 8-way race
+  -> one 200, seven 409, one note; reject-then-approve 409; stale version 409; no
+  X-Approver 400.
+- done_when evidence 2026-12-21: unit check 599 passed; stack + seed + integration 38
+  passed (rerun 38 passed); corrected writer grep prints nothing. Verifier still to run.
 - Open: if auditing the decision fails, the item stays `approved` and nothing executes it
   (by design: no write without an audit record). No recovery path yet.
-- Next: step 6 (tests/integration/test_approval_stack.py).
+- Next: step 7, verifier subagent pass on the gate, fix findings test-first, then PR.
 
 ## Next steps
 1. Implement spec steps 1-7 in order, test-first. Parallel subagents only in worktrees.
