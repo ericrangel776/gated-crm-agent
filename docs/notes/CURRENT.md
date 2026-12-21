@@ -1,4 +1,4 @@
-# CURRENT: Week 2 approval workflow (steps 1-2 of 7 done)
+# CURRENT: Week 2 approval workflow (steps 1-3 of 7 done)
 
 Branch: feat/week2-approval-workflow, stacked on feat/week1-read-gate-core.
 Week 1 PR: https://github.com/ericrangel776/gated-crm-agent/pull/2 (open, CI green, Auto-fix on;
@@ -35,7 +35,14 @@ HubSpot exactly once via a writer that can only create notes and patch deals.
   `mark_failed`; tests/unit/test_store_transitions.py + 12 transition tests in
   tests/integration/test_store_dynamo.py on a fresh table pair, incl. an 8-thread race).
   2026-12-21: unit check 458 passed; integration 29 passed (rerun 29 passed).
-- Next: step 3 (HubSpotWriter + transport refactor in agent/hubspot.py).
+- Step 3 done (agent/hubspot.py: private `_HubSpotHttp` base with `_send/_error/_redact`;
+  `HubSpotWriter.create_note(body, *, deal_id, contact_id, timestamp) -> note_id` and
+  `update_deal(deal_id, properties) -> dict[str, str | None]`; own allowlist
+  WRITABLE_DEAL_PROPERTIES; tests/unit/test_hubspot_writer.py). 2026-12-21: unit 502
+  passed, integration 29 passed.
+- Next: step 4 (agent/executor.py). The executor must build the writer itself
+  (`Executor.from_settings`), because a test fails if any agent/ module other than
+  hubspot.py or executor.py mentions HubSpotWriter, and that includes api.py.
 - Store API notes for the executor: `decide(..., now=)` takes an aware datetime;
   `mark_executed` from `approved` works ONLY for draft_email (enforced in the condition);
   `mark_failed` accepts `executing` or `approved`. ConflictError on update says
