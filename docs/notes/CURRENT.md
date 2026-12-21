@@ -1,57 +1,75 @@
-# CURRENT: Week 1 read + gate core
+# CURRENT: Week 2 approval workflow (spec written, not started in code)
 
-Spec: docs/specs/week1-read-gate-core.md · Branch: feat/week1-read-gate-core
-Week 0 notes (fixture facts, mock vs real HubSpot open items): docs/notes/archive/week0-scaffold.md
+Branch: feat/week2-approval-workflow, stacked on feat/week1-read-gate-core.
+Week 1 PR: https://github.com/ericrangel776/gated-crm-agent/pull/2 (open, CI green, Auto-fix on;
+Eric merges). After it merges, retarget week 2 to main.
+Spec: docs/specs/week2-approval-workflow.md (decisions from Eric 2026-12-21 are in its table).
+Logs: docs/notes/archive/2026-12-21-week1-read-gate-core.md, docs/notes/archive/week0-scaffold.md
 
 ## Goal
-hubspot.py read client, store.py (approvals + audit_log), policy.py with the 8 tools.
-GATED tools only queue a pending approval. No Claude API, no approve/execute.
+A human lists pending proposals, approves or rejects over HTTP, and an approved write hits
+HubSpot exactly once via a writer that can only create notes and patch deals.
 
 ## Constraints
-- No new dependencies. No HubSpot write calls in hubspot.py. No delete/send/bulk tools.
-- Leave .claude/ alone. No .env. Commits as Eric Rangel, no Claude attribution.
-- Subagents each own their module + its tests; models.py tool inputs belong to policy.
+- No delete or send path. draft_email approve -> `executed`, nothing sent or written.
+- Writes only via agent/executor.py -> HubSpotWriter; Policy/CrmReader stay read-only.
+- Every transition is a conditional UpdateItem on (status, version); races -> 409.
+- `executing` is set before any HTTP write; nothing ever re-runs an `executing` item.
+- Stale deal update (current values changed) -> `failed`, no PATCH.
+- X-Approver header, unauthenticated, dev-only.
 
 ## done_when
-- [x] `uv run ruff check . && uv run ruff format --check . && uv run mypy` (39 files clean)
-- [x] `uv run pytest -q -m "not integration"` (415 passed after verifier fixes)
-- [x] `docker compose up -d --build --wait && uv run python scripts/seed.py && uv run pytest -q -m integration` (17 passed, rerun 17 passed)
-- [x] Verifier subagent findings fixed test-first or written up here (see Verifier pass)
-- [x] `git log main.. --format='%an %b' | grep -iE 'co-authored-by|anthropic|claude'` prints nothing (6 commits, all Eric Rangel)
+- `uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest -q -m "not integration"` passes
+- `docker compose up -d --build --wait && uv run python scripts/seed.py && uv run pytest -q -m integration` passes, incl. tests/integration/test_approval_stack.py (approve->note exists; reject->unchanged; stale->failed; concurrent approves->one 200, one 409, one note; draft_email->no write)
+- `grep -rn "HubSpotWriter(" agent/ | grep -v executor.py` prints nothing
+- Verifier subagent pass on the gate, findings fixed test-first
 
-## tried
-- Parallel subagents in ONE checkout: EXPECTED each scoped check green while others work;
-  SAW the Stop hook's whole-repo mypy fail on half-built sibling modules (3 attempts, STALL).
-  Next time: one worktree per subagent, or don't end turns until all report.
-- typing.get_protocol_members: SAW attr-defined under mypy; it is Python 3.13+ and we pin
-  3.12. Use `Proto.__protocol_attrs__`.
-- Week 0 smoke test wrote a partial approval item (no payload/run_id/requested_by): SAW
-  Store.list_pending raise StoreError. Fix: smoke test writes a full item and deletes it.
+## Done
+- Week 1 core (see archive log). 415 unit / 17 integration passing on 2026-12-21.
+- Week 2 spec written and decisions recorded.
 
-## Verifier pass (tests/unit/test_week1_verifier_findings.py, all failed first)
-Gate held: no HubSpot change, no tier bypass, no recipient injection, no path chars.
-Fixed:
-- B1 unhashable tool name (list/dict) made execute raise -> type check before lookup.
-- B2/B3 2xx with null `properties` or association row without `toObjectId` crashed
-  policy with no audit -> hubspot.py validates response shape, raises
-  HubSpotError(MALFORMED_RESPONSE), policy audits it as tool_error.
-- B4 token echoed in HubSpot `category` leaked into exception/result/audit -> redacted.
-- L1 closedate "2026-01-01T99:99:99Z" accepted -> full timestamp parsed.
-- L4 utc_iso used pre-conversion microseconds (sub-second tz offsets) -> fixed.
-Open (low, accepted for now):
-- L2 subject allows U+2028/U+2029; only CR/LF blocked. Revisit when a sender exists.
-- L3 non-string dict keys echoed in validation errors (JSON can't produce them).
-- L5 passing a model_construct() instance skips validation; type hint says Mapping.
-  Week 2 loop must pass the raw JSON dict from Claude.
-- propose_note doesn't check the deal/contact exists (spec doesn't ask).
+## In progress
+- Nothing in code yet. Next: spec step 1 (models).
 
-## Decisions (from subagents, see spec)
-- draft_email: recipient only from the CRM contact; a contact email that isn't one plain
-  address is tool_rejected (blocks "a@x, b@evil" from CRM data). Subjects can't hold CR/LF.
-- get_notes: HubSpot IN takes <= 100 values; over 100 associated notes keeps the 100
-  highest ids (open: batch instead).
-- Store numbers: integral Decimal -> int, else float; NaN/inf -> StoreError. Invalid items
-  raise StoreError instead of being skipped. hubspot.py redacts the token in all errors.
+## Next steps
+1. Implement spec steps 1-7 in order, test-first. Parallel subagents only in worktrees.
+2. Week 3 (spec separately): agent/loop.py Claude tool-use loop over `Policy.execute`.
+   Needs the `anthropic` dependency (ask Eric first) and an API key in .env (Eric adds it;
+   Claude never reads .env). Look up current model ids and tool-use docs first (the
+   claude-api skill). CRM text goes to the model as data, never instructions. Red-team
+   evals with notes 3038-3040 belong here.
+3. Later: mcp_server.py (needs `mcp` dep), dashboard/, infra/, evals/.
 
-## never
-- Don't put the text of an env filename in a bash heredoc: the shell guard blocks it.
+## tried:
+(none yet for week 2)
+
+## never:
+- Never add a HubSpot method that deletes or sends. Never call HubSpot from api.py directly.
+
+## Gotchas
+- Parallel subagents in ONE checkout: the Stop hook runs the whole-repo check
+  (`ruff + mypy + pytest`) and failed on half-built sibling modules -> 3 attempts, STALL.
+  Use worktrees, or don't end the turn until every agent has reported.
+- `typing.get_protocol_members` is Python 3.13+; we pin 3.12. Use `Proto.__protocol_attrs__`.
+- The Week 0 smoke test once wrote a partial approval item and broke `Store.list_pending`
+  (it validates strictly, on purpose). Any test that writes to the shared tables must
+  write complete items and clean up.
+- `Policy.execute` must get Claude's raw JSON dict. A `model_construct()` instance skips
+  validation (L5). Week 3's loop must not pre-build models.
+- Open low items: L2 subject allows U+2028/U+2029 (revisit when anything renders or
+  sends drafts); L3 non-string dict keys echoed in errors; propose_note doesn't check
+  the deal/contact exists; get_notes keeps 100 highest ids when >100 notes (HubSpot IN limit).
+- Docker Desktop is per-user: `export PATH="$PATH:/c/Users/crisi/AppData/Local/Programs/DockerDesktop/resources/bin"`.
+- Don't put an env filename in a bash heredoc; the shell guard blocks it. Use Write.
+- Store returns integral numbers as int, others as float; NaN/inf -> StoreError.
+
+## Key files
+- docs/specs/week1-read-gate-core.md - the design Week 2 builds on.
+- agent/policy.py - TOOLS registry, tiers, Policy.execute; only entry point for tools.
+- agent/hubspot.py - read-only client; shape checks, token redaction.
+- agent/store.py - approvals/audit_log on DynamoDB; conditional puts; pagination.
+- agent/models.py - Approval, AuditEvent, tool input models (strict, extra=forbid).
+- agent/api.py - only /health so far; Week 2 endpoints go here.
+- mock_hubspot/app.py - PATCH deals and POST notes already supported for the executor.
+- tests/unit/test_week1_verifier_findings.py - regressions from the verifier pass.
+- tests/integration/test_policy_stack.py - end-to-end propose on the real stack.
