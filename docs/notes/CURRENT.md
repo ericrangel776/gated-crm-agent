@@ -1,4 +1,4 @@
-# CURRENT: Week 2 approval workflow (steps 1-4 of 7 done)
+# CURRENT: Week 2 approval workflow (steps 1-5 of 7 done)
 
 Branch: feat/week2-approval-workflow, stacked on feat/week1-read-gate-core.
 Week 1 PR: https://github.com/ericrangel776/gated-crm-agent/pull/2 (open, CI green, Auto-fix on;
@@ -45,9 +45,17 @@ HubSpot exactly once via a writer that can only create notes and patch deals.
   with a FakeStore that enforces the same guards, plus two runs against the mock app).
   Mutation check: removing the stale check -> 3 tests fail; storing a raw HubSpot
   category -> 5 fail. 2026-12-21: unit 550 passed, integration 29 passed.
-- Next: step 5 (agent/api.py endpoints). `run()` raises ConflictError (-> 409) and
-  StoreError (-> 503); it returns 200-worthy `executed`/`failed` items otherwise. The API
-  must call `Store.decide` first, audit `approval_decided`, then `Executor.run`.
+- Step 5 done (agent/api.py: GET /approvals, GET /approvals/{id}, POST .../approve,
+  POST .../reject; deps `get_store` / `get_executor` (lazy, so list/get/reject work without
+  a HubSpot token); tests/unit/test_api.py, 49 tests). 2026-12-21: unit 599 passed.
+  Probed the rebuilt compose `agent` container with httpx: reject 200 -> again 409 with
+  current item; approve 503 "HubSpot is not configured", item stays pending.
+- Open: compose `agent` service has no HUBSPOT_TOKEN, so approve can't execute in the
+  container. Ask Eric before adding a mock-only placeholder token to docker-compose.yml.
+  Step 6 tests use TestClient wired to the stack, so they don't need it.
+- Open: if auditing the decision fails, the item stays `approved` and nothing executes it
+  (by design: no write without an audit record). No recovery path yet.
+- Next: step 6 (tests/integration/test_approval_stack.py).
 
 ## Next steps
 1. Implement spec steps 1-7 in order, test-first. Parallel subagents only in worktrees.
@@ -65,6 +73,9 @@ HubSpot exactly once via a writer that can only create notes and patch deals.
 - Never add a HubSpot method that deletes or sends. Never call HubSpot from api.py directly.
 
 ## Gotchas
+- The shared `approvals` table holds leftover `pending` items from week 1's
+  test_store_dynamo.py keyed tests (odd payloads). They show up in GET /approvals; an
+  approve on one fails as "invalid payload". Step 6 should filter by its own run_id.
 - Parallel subagents in ONE checkout: the Stop hook runs the whole-repo check
   (`ruff + mypy + pytest`) and failed on half-built sibling modules -> 3 attempts, STALL.
   Use worktrees, or don't end the turn until every agent has reported.
