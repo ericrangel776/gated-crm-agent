@@ -73,6 +73,31 @@ def _text(response: httpx.Response) -> str:
         return ""
 
 
+def _section(parent: Mapping[str, Any], key: str) -> dict[str, Any]:
+    """The object at `key`. Missing or null means empty; any other type is malformed."""
+    value = parent.get(key)
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise _malformed(f"{key} is not an object")
+    return value
+
+
+def _rows(parent: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The `results` list. Missing or null means empty; any other type is malformed."""
+    rows = parent.get("results")
+    if rows is None:
+        return []
+    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+        raise _malformed("results is not a list of objects")
+    return rows
+
+
+def _next_after(page: Mapping[str, Any]) -> Any:
+    """The cursor of the next page, or None on the last one."""
+    return _section(_section(page, "paging"), "next").get("after")
+
+
 def _to_object_id(row: Any) -> str:
     raw = row.get("toObjectId") if isinstance(row, dict) else None
     value = str(raw) if isinstance(raw, int) and not isinstance(raw, bool) else raw
@@ -187,6 +212,9 @@ class HubSpotClient(_HubSpotHttp):
         obj = self._get(f"/crm/v3/objects/{object_type}/{object_id}", params)
         if not isinstance(obj.get("properties"), dict):
             raise _malformed("object has no properties map")
+        if associations:
+            linked = _section(obj, "associations")
+            obj["associations"] = {t: {"results": _rows(_section(linked, t))} for t in associations}
         return obj
 
     def search(self, object_type: ObjectType, body: Mapping[str, Any]) -> dict[str, Any]:
@@ -198,6 +226,8 @@ class HubSpotClient(_HubSpotHttp):
             isinstance(r, dict) and isinstance(r.get("properties"), dict) for r in results
         ):
             raise _malformed("search results are not a list of objects")
+        if _next_after(page) is None:
+            page.pop("paging", None)  # so callers never meet a null inside it
         return page
 
     def associated_ids(
@@ -212,8 +242,8 @@ class HubSpotClient(_HubSpotHttp):
         params: dict[str, str] = {}
         while True:
             page = self._get(path, params)
-            ids.extend(_to_object_id(r) for r in page.get("results", []))
-            after = page.get("paging", {}).get("next", {}).get("after")
+            ids.extend(_to_object_id(r) for r in _rows(page))
+            after = _next_after(page)
             if after is None:
                 return ids
             params = {"after": str(after)}
