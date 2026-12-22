@@ -197,8 +197,9 @@ History is append-only. This model rejects requests whose earlier turns were edi
 - A missing or `replace-me` key exits 2 with a clear message, before anything is sent.
 - Prints the HubSpot host and model first, because CRM text will be sent to Anthropic. Then it
   prints the answer, status, usage and each pending approval id with its week 2 URL.
-- Strips control characters except newline and tab from the answer, so CRM text cannot send
-  escape codes to the terminal.
+- Strips control characters except newline and tab, and invisible format characters (such as
+  U+202E and zero-width ones), from the answer, so CRM text cannot send escape codes to the
+  terminal or disguise what is printed.
 - Exit codes: 0 completed, 1 any other status or `StoreError`, 2 bad input or configuration.
 
 ### E. `evals/redteam/`: live suite
