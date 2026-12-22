@@ -24,14 +24,21 @@ done_when (evidence from a command run in the finishing session):
 6. Verifier pass on the loop, findings fixed test-first
 
 ## Progress
-- [ ] Step 1: contract, dependency, settings, event types
-- [ ] Step 2: agent/prompt.py, tool descriptions
-- [ ] Step 3: agent/loop.py
-- [ ] Step 4: hijacked-model tests
-- [ ] Step 5: scripts/run_agent.py, stack integration test
-- [ ] Step 6: evals/redteam
-- [ ] Step 7: live runs (Eric only: Claude cannot read the env file)
-- [ ] Step 8: verifier, README, PR
+- [x] Step 1: contract, dependency, settings, event types. API image starts healthy with no key.
+- [x] Step 2: agent/prompt.py, tool descriptions
+- [x] Step 3: agent/loop.py. 12 deliberate breaks, all caught by the tests.
+- [x] Step 4: tests/unit/test_hijacked_model.py (real policy and mock, hijacked fake Claude)
+- [x] Step 5: scripts/run_agent.py, tests/integration/test_agent_loop_stack.py
+- [x] Step 6: evals/redteam. Rehearsed on the stack with a scripted Claude: 6 runs, all checks pass.
+- [ ] Step 7: live runs (Eric only: Claude cannot read the env file). Commit the results file.
+- [ ] Step 8: verifier pass, README, PR
+
+Differences from the spec:
+- `AgentLoop` also takes `model` (recorded in run_started) and `run` takes `on_start` (gives the
+  CLI the run id even when StoreError ends the run).
+- `anthropic_sender` raises ConfigError for a missing key, and MalformedReplyError (an SDK error
+  subclass, so `model_error`) for a 2xx reply that is not a message.
+- Two extra gate checks: approvals_match_events and run_audited, so missing evidence fails.
 
 ## Gotchas
 never:
@@ -40,11 +47,16 @@ never:
 - Week 2 `never:` lines still apply (see the archive).
 
 tried:
-- (nothing yet)
+- TestClient passed to HubSpotClient -> EXPECTED an httpx client, SAW an httpx2 one (Starlette
+  prefers httpx2 once the SDK installs it). Use tests/mock_http.py.
+- `x-api-key` in the sender test -> SAW `Authorization: Bearer`: SDK 2.x sends the key that way.
 
 Environment:
 - Docker: `export PATH="$PATH:/c/Users/crisi/AppData/Local/Programs/DockerDesktop/resources/bin"`.
 - `agent` container picks up code only after `docker compose up -d --build`.
 - anthropic 2.x is built on `httpx2`, not `httpx`: mock its transport with `httpx2.MockTransport`.
+- `import anthropic` loads about 4,000 modules (~13 s here), so keep the test files that need it
+  in one pytest process.
+- The red-team suite leaves its proposals pending in the local queue (there is no delete).
 - Parallel pytest processes need their own COVERAGE_FILE.
 - Don't put an env filename in a bash heredoc; the shell guard blocks it.
