@@ -1,6 +1,6 @@
 ---
 name: fix
-description: Fix a bug test-first with a contract, a failing test, evidence-based exits and a 2-attempt cap. Use for any bug report, failing behavior or GitHub issue, instead of editing code straight away.
+description: Fix a bug test-first with a contract, a failing test, evidence-based exits and a 2-attempt cap. Use for a bug report, failing behavior or GitHub issue, unless the cause is already clear and the fix is an obvious one-liner.
 argument-hint: "<bug in a sentence, or an issue number>"
 ---
 
@@ -20,11 +20,13 @@ goal:        <the user-visible behavior that must change>
 constraints: <files/folders you may touch; what must not change>
 done_when:   - a new test reproduces the bug and FAILS on the current code
              - the same test passes after the fix
-             - the full check (CLAUDE.md Commands) is green
 tried:       (empty)
 known:       (facts you confirmed, with file:line)
 never:       (approaches ruled out, and why)
 ```
+The Stop hook runs the full check when you finish, so it isn't listed here. If
+`check_command` in `.claude/hooks/config.json` is empty, add it as a line.
+
 If you can't write `done_when` as commands, you don't understand the bug yet:
 ask me one question instead of guessing.
 
@@ -34,7 +36,8 @@ output. A test that already passes proves nothing: change it until it fails
 for the reason in the bug report.
 
 ## 3. Green
-Fix the cause, not the symptom. Run the new test, then the full check.
+Fix the cause, not the symptom. Run the new test and the
+tests around it.
 After each failed attempt add one line to `tried:` in CURRENT.md:
 `<approach> -> EXPECTED <x> SAW <y> (<file:line>)`. Read `tried:` before every
 new attempt and don't repeat an approach that's already there.
@@ -47,7 +50,7 @@ new attempt and don't repeat an approach that's already there.
 
 ## 5. Report
 A checklist of `done_when` lines -> PASS/FAIL -> the command and its key output
-line. For anything non-trivial, hand the diff and the `done_when` list to the
-`verifier` subagent before reporting. Then move CURRENT.md's contract to
+line. For risky changes (auth, migrations, infrastructure, approval gates), hand
+the diff and the `done_when` list to the `verifier` subagent before reporting. Then move CURRENT.md's contract to
 `docs/notes/archive/` if the fix is done, and suggest `/add-rule` if the bug
 came from a mistake that could happen again.
