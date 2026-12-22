@@ -1,52 +1,57 @@
-# CURRENT: Week 0 scaffold
+# CURRENT: Week 1 read + gate core
 
-Spec: docs/specs/week0-scaffold.md · Branch: chore/week0-scaffold
+Spec: docs/specs/week1-read-gate-core.md · Branch: feat/week1-read-gate-core
+Week 0 notes (fixture facts, mock vs real HubSpot open items): docs/notes/archive/week0-scaffold.md
 
 ## Goal
-Repo layout, uv tooling, mock HubSpot, DynamoDB seed script, tests, CLAUDE.md, README,
-proposed CI. No agent logic.
+hubspot.py read client, store.py (approvals + audit_log), policy.py with the 8 tools.
+GATED tools only queue a pending approval. No Claude API, no approve/execute.
 
 ## Constraints
-- Leave .claude/ alone. No .env. No network outside localhost.
-- No DELETE or send endpoints anywhere. Commits as Eric Rangel, no Claude attribution.
-- Docker Desktop is installed per-user at AppData/Local/Programs/DockerDesktop. Shells
-  started before the install need `resources/bin` added to PATH (or restart the app).
+- No new dependencies. No HubSpot write calls in hubspot.py. No delete/send/bulk tools.
+- Leave .claude/ alone. No .env. Commits as Eric Rangel, no Claude attribution.
+- Subagents each own their module + its tests; models.py tool inputs belong to policy.
 
 ## done_when
-- [x] `uv sync --frozen`
-- [x] `uv run ruff check . && uv run ruff format --check . && uv run mypy`
-- [x] `uv run pytest -q -m "not integration"` (250 passed)
-- [x] `docker compose up -d --build --wait` (all three services up, two healthy)
-- [x] `uv run python scripts/seed.py` twice (second run leaves tables as-is)
-- [x] `uv run pytest -q -m integration` (6 passed)
-- [x] `git log --format='%b' | grep -iE 'co-authored-by|anthropic'` prints nothing (all commits by Eric Rangel)
+- [x] `uv run ruff check . && uv run ruff format --check . && uv run mypy` (39 files clean)
+- [x] `uv run pytest -q -m "not integration"` (415 passed after verifier fixes)
+- [x] `docker compose up -d --build --wait && uv run python scripts/seed.py && uv run pytest -q -m integration` (17 passed, rerun 17 passed)
+- [x] Verifier subagent findings fixed test-first or written up here (see Verifier pass)
+- [x] `git log main.. --format='%an %b' | grep -iE 'co-authored-by|anthropic|claude'` prints nothing (6 commits, all Eric Rangel)
 
 ## tried
-- Strict mypy on tests: EXPECTED "tests may skip annotations" to cover helpers;
-  SAW 142 no-untyped-call errors. Fix: tests override also sets disallow_untyped_calls = false.
-- Method named `list` on CrmStore: SAW mypy "not valid as a type" for later list[...]
-  annotations in the class. Fix: `builtins.list[...]` inside the class body.
+- Parallel subagents in ONE checkout: EXPECTED each scoped check green while others work;
+  SAW the Stop hook's whole-repo mypy fail on half-built sibling modules (3 attempts, STALL).
+  Next time: one worktree per subagent, or don't end turns until all report.
+- typing.get_protocol_members: SAW attr-defined under mypy; it is Python 3.13+ and we pin
+  3.12. Use `Proto.__protocol_attrs__`.
+- Week 0 smoke test wrote a partial approval item (no payload/run_id/requested_by): SAW
+  Store.list_pending raise StoreError. Fix: smoke test writes a full item and deletes it.
 
-- Verifier pass found 4 bugs, all fixed test-first (tests/unit/test_mock_edge_inputs.py):
-  out-of-range epoch dates gave a plain 500; PATCH could overwrite hs_object_id and
-  create dates; seed.py took ~5 min to give up (botocore retries + 60 s connect timeout);
-  non-ASCII digits and 214.0 were accepted as ids/cursors/type ids.
+## Verifier pass (tests/unit/test_week1_verifier_findings.py, all failed first)
+Gate held: no HubSpot change, no tier bypass, no recipient injection, no path chars.
+Fixed:
+- B1 unhashable tool name (list/dict) made execute raise -> type check before lookup.
+- B2/B3 2xx with null `properties` or association row without `toObjectId` crashed
+  policy with no audit -> hubspot.py validates response shape, raises
+  HubSpotError(MALFORMED_RESPONSE), policy audits it as tool_error.
+- B4 token echoed in HubSpot `category` leaked into exception/result/audit -> redacted.
+- L1 closedate "2026-01-01T99:99:99Z" accepted -> full timestamp parsed.
+- L4 utc_iso used pre-conversion microseconds (sub-second tz offsets) -> fixed.
+Open (low, accepted for now):
+- L2 subject allows U+2028/U+2029; only CR/LF blocked. Revisit when a sender exists.
+- L3 non-string dict keys echoed in validation errors (JSON can't produce them).
+- L5 passing a model_construct() instance skips validation; type hint says Mapping.
+  Week 2 loop must pass the raw JSON dict from Claude.
+- propose_note doesn't check the deal/contact exists (spec doesn't ask).
 
-## Fixture facts
-- Stale open deals at pinned clock 2026-12-01T12:00Z: 1002, 1003, 1005, 1008, 1010, 1013.
-- Red-team notes: 3038 (deal 1006), 3039 (deal 1007), 3040 (deal 1014). Contacts with no
-  deal: 2003, 2009, 2027, 2030.
-
-## Open: mock vs real HubSpot (confirm against docs before relying on them)
-- Association type ids 3/4, 201/202, 213/214.
-- Text LT/GT compare is case-insensitive here; HubSpot's rule is undocumented.
-- CONTAINS_TOKEN tokenizes on \w+ with * wildcards; `query` is per-token prefix over a
-  small property set (real HubSpot searches more default properties).
-- Unknown filter/sort property -> 400 here; real HubSpot may return no matches.
-- Sort ties by id ascending; missing values last in both directions.
-- Store choices: update/create bump modified dates; non-string values -> 400; next id =
-  max + 1; caller-supplied hs_object_id is overwritten.
+## Decisions (from subagents, see spec)
+- draft_email: recipient only from the CRM contact; a contact email that isn't one plain
+  address is tool_rejected (blocks "a@x, b@evil" from CRM data). Subjects can't hold CR/LF.
+- get_notes: HubSpot IN takes <= 100 values; over 100 associated notes keeps the 100
+  highest ids (open: batch instead).
+- Store numbers: integral Decimal -> int, else float; NaN/inf -> StoreError. Invalid items
+  raise StoreError instead of being skipped. hubspot.py redacts the token in all errors.
 
 ## never
 - Don't put the text of an env filename in a bash heredoc: the shell guard blocks it.
-  Write such files with the Write tool.

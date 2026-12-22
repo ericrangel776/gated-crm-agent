@@ -103,14 +103,24 @@ def test_pending_approval_is_found_through_by_status(dynamo: Any) -> None:
             "status": {"S": "pending"},
             "created_at": {"S": created_at},
             "tool": {"S": "propose_note"},
+            # A complete Approval item: a partial one would break Store.list_pending.
+            "payload": {"M": {"deal_id": {"S": "1001"}, "body": {"S": "smoke"}}},
+            "object_ref": {"S": "deal#1001"},
+            "run_id": {"S": f"run#{approval_id}"},
+            "requested_by": {"S": "smoke-test"},
+            "version": {"N": "1"},
         },
     )
-    result = dynamo.query(
-        TableName=CFG.approvals_table,
-        IndexName="by_status",
-        KeyConditionExpression="#s = :pending",
-        ExpressionAttributeNames={"#s": "status"},
-        ExpressionAttributeValues={":pending": {"S": "pending"}},
-    )
-    ids = [item["approval_id"]["S"] for item in result["Items"]]
-    assert approval_id in ids
+    try:
+        result = dynamo.query(
+            TableName=CFG.approvals_table,
+            IndexName="by_status",
+            KeyConditionExpression="#s = :pending",
+            ExpressionAttributeNames={"#s": "status"},
+            ExpressionAttributeValues={":pending": {"S": "pending"}},
+        )
+        ids = [item["approval_id"]["S"] for item in result["Items"]]
+        assert approval_id in ids
+    finally:
+        # Test data only (DynamoDB Local), so it doesn't pile up in the shared pending queue.
+        dynamo.delete_item(TableName=CFG.approvals_table, Key={"approval_id": {"S": approval_id}})
