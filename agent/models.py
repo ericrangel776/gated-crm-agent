@@ -31,6 +31,8 @@ EventType = Literal[
     "approval_decided",
     "write_executed",
     "write_failed",
+    "run_started",
+    "run_finished",
 ]
 
 

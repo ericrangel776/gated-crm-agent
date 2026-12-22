@@ -25,6 +25,25 @@ def test_settings_repr_hides_token():
     assert "pat-secret-value" not in repr(s)
 
 
+def test_settings_anthropic_defaults_need_no_key():
+    s = load_settings({})
+    assert s.anthropic_api_key == ""
+    assert s.anthropic_model == "claude-opus-5-6"
+
+
+def test_settings_reads_anthropic_values_and_hides_the_key():
+    s = load_settings({"ANTHROPIC_API_KEY": "sk-secret-value", "ANTHROPIC_MODEL": "other-model"})
+    assert s.anthropic_api_key == "sk-secret-value"
+    assert s.anthropic_model == "other-model"
+    assert "sk-secret-value" not in repr(s)
+
+
+@pytest.mark.parametrize("event_type", ["run_started", "run_finished"])
+def test_audit_event_accepts_run_events(event_type):
+    event = AuditEvent(run_id="run#1", sk="t#1", event_type=event_type, actor="agent:cli")
+    assert event.event_type == event_type
+
+
 def test_ulid_is_26_crockford_chars():
     ulid = new_ulid(NOW)
     assert len(ulid) == 26

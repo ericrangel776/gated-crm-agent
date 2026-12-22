@@ -130,10 +130,16 @@ def pending(
     )
 
 
+def approver_header(approver: str | bytes | None) -> dict[bytes, bytes]:
+    if approver is None:
+        return {}
+    return {b"X-Approver": approver if isinstance(approver, bytes) else approver.encode("ascii")}
+
+
 def approve(
     client: TestClient, body: Any = None, approver: str | bytes | None = "eric", aid: str = AID
 ):
-    headers = {} if approver is None else {"X-Approver": approver}
+    headers = approver_header(approver)
     return client.post(
         f"/approvals/{aid}/approve",
         json={"expected_version": 1} if body is None else body,
@@ -144,7 +150,7 @@ def approve(
 def reject(
     client: TestClient, body: Any = None, approver: str | bytes | None = "eric", aid: str = AID
 ):
-    headers = {} if approver is None else {"X-Approver": approver}
+    headers = approver_header(approver)
     return client.post(
         f"/approvals/{aid}/reject",
         json={"expected_version": 1} if body is None else body,

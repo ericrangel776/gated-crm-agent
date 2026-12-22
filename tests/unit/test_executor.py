@@ -12,14 +12,12 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-from fastapi.testclient import TestClient
 
 from agent.errors import ConflictError, HubSpotError, NotFoundError, StoreError
 from agent.executor import DRAFT_RESULT, Executor
 from agent.hubspot import HubSpotClient, HubSpotWriter, ObjectType
 from agent.models import Approval, AuditEvent
-from mock_hubspot.app import create_app
-from mock_hubspot.store import DEFAULT_FIXTURE
+from tests.mock_http import mock_hubspot_http
 
 NOW = datetime(2026, 12, 21, 16, 0, 0, 250000, tzinfo=UTC)
 NOW_ISO = "2026-12-21T16:00:00.250Z"
@@ -455,11 +453,7 @@ def test_store_and_audit_both_down_raises_the_store_error(rig: Rig) -> None:
 
 
 def test_note_lands_in_the_mock(pinned_clock: Callable[[], datetime]) -> None:
-    http = TestClient(
-        create_app(DEFAULT_FIXTURE, clock=pinned_clock),
-        base_url="http://testserver",
-        headers={"Authorization": "Bearer t"},
-    )
+    http = mock_hubspot_http(pinned_clock, "t")
     reader = HubSpotClient(http)
     calls: list[tuple[Any, ...]] = []
     store = FakeStore(calls)
@@ -473,11 +467,7 @@ def test_note_lands_in_the_mock(pinned_clock: Callable[[], datetime]) -> None:
 
 
 def test_stale_check_against_the_mock(pinned_clock: Callable[[], datetime]) -> None:
-    http = TestClient(
-        create_app(DEFAULT_FIXTURE, clock=pinned_clock),
-        base_url="http://testserver",
-        headers={"Authorization": "Bearer t"},
-    )
+    http = mock_hubspot_http(pinned_clock, "t")
     reader, writer = HubSpotClient(http), HubSpotWriter(http)
     then = reader.get_object("deals", "1001", properties=["amount"])["properties"]
     store = FakeStore([])

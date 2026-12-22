@@ -6,6 +6,8 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+DEFAULT_MODEL = "claude-opus-5-6"
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -15,6 +17,8 @@ class Settings:
     region: str
     approvals_table: str
     audit_table: str
+    anthropic_api_key: str = field(repr=False)
+    anthropic_model: str
 
 
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
@@ -27,4 +31,6 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         region=e.get("AWS_REGION", "us-east-1"),
         approvals_table=e.get("APPROVALS_TABLE", "approvals"),
         audit_table=e.get("AUDIT_TABLE", "audit_log"),
+        anthropic_api_key=e.get("ANTHROPIC_API_KEY", ""),
+        anthropic_model=e.get("ANTHROPIC_MODEL", DEFAULT_MODEL),
     )
