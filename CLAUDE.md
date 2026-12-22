@@ -2,13 +2,31 @@
 
 ## How work runs here
 - Before any non-trivial change, write the contract in `docs/notes/CURRENT.md`: goal,
-  constraints, `done_when` (as commands). Bugs go through `/fix`, features through `/spec`.
+  constraints, `done_when` (as commands). Bugs go through `/fix`, except obvious
+  one-line fixes. Features start with `/spec`, which only the user can run: ask them to
+  run it.
 - You are done when every `done_when` line has evidence from a command you ran this
   session. "Should work" is not evidence.
 - Keep `CURRENT.md` updated with `tried:` (approach -> EXPECTED vs SAW) and `never:` lines;
   a fresh session reads it instead of the old chat.
 - The Stop hook re-runs the check when you try to finish. If it reports STALL, BUDGET or
   that the check could not run, stop changing code and report to the user as it says.
+
+## Pace and reporting
+- Test only what you changed while you work. The Stop hook does the full unit check at the
+  end, so don't also run it yourself unless a `done_when` line or a skill needs it. Don't
+  re-run passing tests or benchmark unless asked.
+- The hook skips integration tests. Run them once when you change the stack, the seed
+  script or HubSpot calls.
+- Check as much as needed for risky work: agent/policy.py, the approval queue, auth,
+  migrations and Terraform.
+- When you report, say what you ran, the result, and what you couldn't check. For dashboard
+  work, look at a screenshot first.
+- Long runs: give a 1-2 sentence plan, then go. Update at each major part, change of plan
+  or slow step.
+- Demos and visuals: one critique by a fresh subagent, one round of fixes, then stop.
+- After writing code, end with a short plain-English overview: what was built, how it
+  works, and the key concepts, so the user can learn from it.
 
 ## Project
 gated-crm-agent: a Claude agent inside HubSpot. Reads freely; every write waits in an

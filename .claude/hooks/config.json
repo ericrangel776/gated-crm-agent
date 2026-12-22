@@ -1,0 +1,25 @@
+{
+  "_help": "Settings read by the hook scripts in this folder. Edit per project. Keys starting with _ are comments. sync.py adds new keys but never overwrites yours.",
+  "_check_command": "Run by verify_on_stop.py when Claude tries to finish with changes made this session. Exit 0 = pass, 3 = could not run (e.g. Unity open). Empty = disabled. Examples: 'uv run pytest -q', 'npm test', 'python .claude/hooks/checks/unity_tests.py --unity \"C:/Program Files/Unity/Hub/Editor/<version>/Editor/Unity.exe\"'",
+  "check_command": "uv run ruff check . && uv run mypy && uv run pytest -q -m \"not integration\"",
+  "_check_paths": "Only run the check when a changed file matches one of these globs. Empty list = always run.",
+  "check_paths": [],
+  "check_timeout_seconds": 300,
+  "_max_stop_retries": "Budget exit: after this many failed attempts Claude must stop and report. A repeated identical failure stops it sooner (stall exit).",
+  "max_stop_retries": 2,
+  "_test_globs": "Files the test guard watches for removed assertions, added skip/only markers and deletions. Empty = built-in defaults.",
+  "test_globs": [],
+  "_format_commands": "Run after every edit, by file extension. {file} is replaced with the edited path. Skipped silently if the tool is not installed.",
+  "format_commands": {
+    ".py": "ruff format {file}"
+  },
+  "_lint_commands": "Run after every edit. If the linter fails, its output is sent back to Claude so it fixes the problem right away.",
+  "lint_commands": {
+    ".py": "ruff check {file}"
+  },
+  "_protected_paths": "Glob patterns (relative to the project root) Claude may not edit. Secrets, lockfiles and .git are always protected.",
+  "protected_paths": [
+    ".github/workflows/**",
+    "infra/**/*.tfstate*"
+  ]
+}
