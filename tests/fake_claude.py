@@ -9,12 +9,13 @@ from typing import Any
 from anthropic.types import Message, MessageParam
 
 
-def usage(**tokens: int) -> dict[str, int]:
+def usage(**tokens: Any) -> dict[str, Any]:
+    """Token counts of one reply. Any type is allowed, to build broken replies."""
     return {"input_tokens": 10, "output_tokens": 5, **tokens}
 
 
 def reply(
-    stop_reason: str | None, *blocks: dict[str, Any], tokens: dict[str, int] | None = None, **extra
+    stop_reason: str | None, *blocks: dict[str, Any], tokens: dict[str, Any] | None = None, **extra
 ) -> Message:
     message = Message.model_validate(
         {

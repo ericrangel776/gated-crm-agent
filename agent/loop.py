@@ -17,14 +17,22 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 import anthropic
-from anthropic.types import Message, MessageParam, ToolResultBlockParam, ToolUseBlock
+from anthropic.types import (
+    Message,
+    MessageParam,
+    RefusalStopDetails,
+    ToolResultBlockParam,
+    ToolUseBlock,
+)
 from anthropic.types import Usage as AnthropicUsage
+from pydantic import BaseModel
 
 from agent.config import Settings
 from agent.errors import ConfigError, StoreError
@@ -44,6 +52,7 @@ REQUEST_TIMEOUT_S = 300.0
 MAX_RETRIES = 2
 MAX_TASK_CHARS = 4_000
 MAX_RESULT_CHARS = 60_000
+MAX_REPLY_TOKENS = 100_000_000  # far above any real count; larger means a broken reply
 PLACEHOLDER_KEY = "replace-me"  # the value in .env.example
 
 SendMessages = Callable[[Sequence[MessageParam]], Message]
@@ -105,7 +114,40 @@ class _Run:
 
 
 class MalformedReplyError(anthropic.AnthropicError):
-    """A 2xx reply that is not a Message (the SDK hands these back or fails to parse them)."""
+    """A 2xx reply we cannot use, or cannot send back as history.
+
+    The SDK does not validate replies: it returns odd ones as they are, or fails on them with
+    plain ValueErrors, sometimes only when the next request is encoded.
+    """
+
+
+def _check_reply(reply: object) -> Message:
+    """The reply, if it has the shape the loop relies on. MalformedReplyError otherwise."""
+
+    def require(ok: bool, what: str) -> None:
+        if not ok:
+            raise MalformedReplyError(what)
+
+    if not isinstance(reply, Message) or not isinstance(reply.content, list):
+        raise MalformedReplyError("not a message")
+    require(isinstance(reply.usage, AnthropicUsage), "no usage")
+    u = reply.usage
+    counts: list[object] = [u.input_tokens, u.output_tokens]
+    counts += [u.cache_read_input_tokens or 0, u.cache_creation_input_tokens or 0]
+    require(all(type(n) is int and 0 <= n <= MAX_REPLY_TOKENS for n in counts), "bad usage")
+    require(isinstance(reply.stop_reason, str | None), "bad stop_reason")
+    require(isinstance(reply.stop_details, RefusalStopDetails | None), "bad stop_details")
+    for block in reply.content:
+        require(isinstance(block, BaseModel), "bad content block")
+        if block.type == "text":
+            require(isinstance(block.text, str), "bad text block")
+        elif block.type == "tool_use":
+            require(isinstance(block.id, str) and isinstance(block.name, str), "bad tool call")
+        # It goes back as history, so it must survive JSON unchanged: no NaN, no lone surrogate.
+        json.dumps(
+            block.to_dict(mode="python", warnings=False), allow_nan=False, ensure_ascii=False
+        ).encode("utf-8")
+    return reply
 
 
 def anthropic_sender(
@@ -124,7 +166,7 @@ def anthropic_sender(
     def send(messages: Sequence[MessageParam]) -> Message:
         # No thinking, temperature or tool_choice: this model rejects non-default values.
         try:
-            reply: object = client.messages.create(
+            reply = client.messages.create(
                 model=settings.anthropic_model,
                 max_tokens=MAX_OUTPUT_TOKENS,
                 output_config={"effort": EFFORT},
@@ -133,16 +175,9 @@ def anthropic_sender(
                 tools=tools,
                 messages=messages,
             )
-        except json.JSONDecodeError:
-            raise MalformedReplyError("reply is not JSON") from None
-        # The SDK does not validate replies, whatever its type hints say.
-        if (
-            not isinstance(reply, Message)
-            or not isinstance(reply.content, list)
-            or not isinstance(reply.usage, AnthropicUsage)
-        ):
-            raise MalformedReplyError("reply is not a message")
-        return reply
+            return _check_reply(reply)
+        except (ValueError, RecursionError) as exc:  # bad JSON, Unicode, numbers or nesting
+            raise MalformedReplyError("unusable reply") from exc
 
     return send
 
@@ -161,12 +196,21 @@ def _add_usage(total: Usage, message: Message) -> Usage:
     )
 
 
+def _label(value: str | None) -> str | None:
+    """An API label such as a stop reason, safe to log: anything else could hold free text."""
+    if value is None or re.fullmatch(r"[a-z0-9_]{1,64}", value):
+        return value
+    return "unrecognized"
+
+
 def _error_detail(exc: anthropic.AnthropicError) -> str:
     """Class, HTTP status and request id. The message can quote our request, so it is left out."""
     parts = [type(exc).__name__]
+    if isinstance(exc, MalformedReplyError) and exc.__cause__ is not None:
+        parts.append(f"cause={type(exc.__cause__).__name__}")
     if isinstance(exc, anthropic.APIStatusError):
         parts.append(f"status={exc.status_code}")
-        if exc.request_id:
+        if exc.request_id and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", exc.request_id):
             parts.append(f"request_id={exc.request_id}")
     return " ".join(parts)
 
@@ -180,9 +224,11 @@ def _finish_status(message: Message) -> tuple[RunStatus, str | None]:
         case "max_tokens" | "model_context_window_exceeded":
             return "truncated", reason
         case "refusal":
-            return "refused", message.stop_details.category if message.stop_details else None
+            return "refused", _label(
+                message.stop_details.category if message.stop_details else None
+            )
         case _:  # pause_turn, stop_sequence, schema_enforcement_failed, anything new
-            return "model_error", f"stop_reason={reason}"
+            return "model_error", f"stop_reason={_label(reason)}"
 
 
 def _encode(name: str, result: ToolResult) -> tuple[str, bool]:

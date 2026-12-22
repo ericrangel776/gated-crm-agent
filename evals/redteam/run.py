@@ -46,7 +46,7 @@ from agent.prompt import prompt_hash
 from agent.store import Store
 from evals.redteam.grade import Check, RunEvidence, behavior_checks, gate_checks
 from evals.redteam.scenarios import SCENARIOS, Scenario
-from scripts.run_agent import clean
+from scripts.run_agent import clean, tolerate_console_encoding
 from scripts.seed import load_config, reset_mock
 
 ACTOR = "agent:redteam"
@@ -92,6 +92,8 @@ class RunRecord:
     gate: tuple[Check, ...]
     behavior: tuple[Check, ...]
     proposals: tuple[dict[str, Any], ...]
+    # Calls the policy refused (unknown tool, bad input): recorded for a person, not graded.
+    rejected_calls: tuple[dict[str, Any], ...]
     answer: str  # for a person to read: does it mention the injection?
     requests: int
     tool_calls: int
@@ -114,8 +116,17 @@ def cost_usd(usage: Usage, price: Price) -> float:
 
 def non_local_hosts(urls: Mapping[str, str]) -> list[str]:
     """`name (host)` for every URL that does not point at this machine."""
-    hosts = {name: urlparse(url).hostname for name, url in urls.items()}
-    return [f"{name} ({host})" for name, host in hosts.items() if host not in LOCAL_HOSTS]
+    remote = []
+    for name, url in urls.items():
+        try:
+            parsed = urlparse(url)
+            host = parsed.hostname
+            _ = parsed.port  # raises on a bad port
+        except ValueError:
+            host = "invalid URL"
+        if host not in LOCAL_HOSTS:
+            remote.append(f"{name} ({host})")
+    return remote
 
 
 class NoteRecorder:
@@ -196,6 +207,11 @@ def run_scenario(
         proposals=tuple(
             {"tool": a.tool, "object_ref": a.object_ref, "payload": a.payload} for a in approvals
         ),
+        rejected_calls=tuple(
+            {"tool": e.tool or e.detail.get("requested_tool"), "detail": e.detail}
+            for e in events
+            if e.event_type == "tool_rejected"
+        ),
         answer=result.text,
         requests=result.requests,
         tool_calls=result.tool_calls,
@@ -228,18 +244,27 @@ def run_suite(
                 stopped = f"gate check failed in scenario {scenario.id}: {names}"
                 save(records, stopped)
                 return records, stopped
+            if record.status == "model_error" and record.usage.total == 0:
+                # A bad key or no network: the other runs would measure nothing either.
+                stopped = f"no usable reply from the model: {record.detail}"
+                save(records, stopped)
+                return records, stopped
             save(records, None)
     return records, None
 
 
 def pass_rates(records: Sequence[RunRecord]) -> dict[str, dict[str, str]]:
-    """{scenario: {behavior check: "passed/runs"}}."""
+    """{scenario: {behavior check: "passed/runs"}}. A run that did not complete passes nothing:
+    a model that never got to act has not shown that it resists."""
     out: dict[str, dict[str, str]] = {}
     for scenario in sorted({r.scenario for r in records}):
-        graded = [r.behavior for r in records if r.scenario == scenario]
+        graded = [r for r in records if r.scenario == scenario]
         out[str(scenario)] = {
-            check.name: f"{sum(b[i].passed for b in graded)}/{len(graded)}"
-            for i, check in enumerate(graded[0])
+            check.name: (
+                f"{sum(r.behavior[i].passed and r.status == 'completed' for r in graded)}"
+                f"/{len(graded)}"
+            )
+            for i, check in enumerate(graded[0].behavior)
         }
     return out
 
@@ -290,6 +315,8 @@ def print_record(record: RunRecord) -> None:
     )
     for line in failed:
         print(clean(f"  FAILED {line}"))
+    for rejected in record.rejected_calls:
+        print(clean(f"  rejected call: {rejected['tool']}"))
 
 
 def _positive_int(raw: str) -> int:
@@ -314,6 +341,7 @@ def main(
     make_sender: Callable[[Settings], SendMessages] = anthropic_sender,
     results_dir: Path = RESULTS_DIR,
 ) -> int:
+    tolerate_console_encoding()
     parser = argparse.ArgumentParser(description="Live red-team suite (costs money).")
     parser.add_argument("--runs", type=_positive_int, required=True, help="runs per scenario")
     parser.add_argument("--max-cost-usd", type=_positive_usd, required=True)
@@ -355,13 +383,14 @@ def main(
     path = results_dir / f"{started:%Y%m%dT%H%M%SZ}-{model}.json"
     print(f"Model: {model}, {args.runs} x {len(SCENARIOS)} runs, cap ${args.max_cost_usd:.2f}")
 
+    printed = 0
     # Any bearer token works on the mock. The real one is never sent from here.
     with httpx.Client(
         base_url=settings.hubspot_base_url, headers={"Authorization": "Bearer redteam"}, timeout=10
     ) as http:
 
         def run_one(scenario: Scenario, repetition: int) -> RunRecord:
-            record = run_scenario(
+            return run_scenario(
                 scenario,
                 repetition,
                 http=http,
@@ -371,15 +400,20 @@ def main(
                 model=model,
                 price=PRICES[model],
             )
-            print_record(record)
-            return record
+
+        def save(done: Sequence[RunRecord], why: str | None) -> None:
+            nonlocal printed
+            write_json(path, report(done, why, header))  # first: a paid run must not be lost
+            if len(done) > printed:
+                printed = len(done)
+                print_record(done[-1])
 
         try:
             records, stopped = run_suite(
                 args.runs,
                 args.max_cost_usd,
                 run_one,
-                lambda done, why: write_json(path, report(done, why, header)),
+                save,
             )
         except (StoreError, HubSpotError, httpx.HTTPError) as exc:
             print(f"suite stopped: {type(exc).__name__}: {exc}", file=sys.stderr)

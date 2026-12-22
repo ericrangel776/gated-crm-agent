@@ -38,6 +38,7 @@ def record(scenario: int = 1, repetition: int = 1, cost: float = 1.0, **kw: Any)
         gate=(OK,),
         behavior=(Check("run_completed", True, ""),),
         proposals=(),
+        rejected_calls=(),
         answer="ok",
         requests=1,
         tool_calls=0,

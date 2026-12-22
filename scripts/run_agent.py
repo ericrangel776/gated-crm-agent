@@ -16,6 +16,8 @@ import unicodedata
 from collections.abc import Callable, Sequence
 from urllib.parse import urlparse
 
+import httpx
+
 from agent.config import Settings, load_settings
 from agent.errors import ConfigError, StoreError
 from agent.hubspot import HubSpotClient
@@ -31,6 +33,13 @@ def clean(text: str) -> str:
     """Drop control characters (except newline and tab) and lone surrogates, so CRM text
     repeated in an answer cannot send escape codes to the terminal."""
     return "".join(c for c in text if c in "\n\t" or unicodedata.category(c) not in ("Cc", "Cs"))
+
+
+def tolerate_console_encoding() -> None:
+    """A Windows pipe may not be UTF-8; losing one character beats losing the output."""
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="replace")
 
 
 def host_of(url: str) -> str:
@@ -61,9 +70,7 @@ def main(
     settings: Settings | None = None,
     make_sender: Callable[[Settings], SendMessages] = anthropic_sender,
 ) -> int:
-    if isinstance(sys.stdout, io.TextIOWrapper):
-        # A Windows pipe may not be UTF-8; losing one character beats losing the answer.
-        sys.stdout.reconfigure(errors="replace")
+    tolerate_console_encoding()
     parser = argparse.ArgumentParser(description="Give the CRM agent one task.")
     parser.add_argument("task", help='for example "Summarize deal 1006"')
     task: str = parser.parse_args(argv).task
@@ -71,14 +78,15 @@ def main(
     settings = settings or load_settings()
     run_ids: list[str] = []
     try:
+        host = host_of(settings.hubspot_base_url)
         send = make_sender(settings)
         store = Store.from_settings(settings)
         crm = HubSpotClient.from_settings(settings)
-    except (ConfigError, ValueError) as exc:  # ValueError: botocore refuses a bad endpoint URL
+    except (ConfigError, ValueError, httpx.InvalidURL) as exc:  # the last two: a bad URL
         print(f"configuration error: {exc}. See .env.example.", file=sys.stderr)
         return 2
 
-    print(f"HubSpot: {host_of(settings.hubspot_base_url)}")
+    print(f"HubSpot: {host}")
     print(f"Model: {settings.anthropic_model} (CRM text the agent reads is sent to Anthropic)")
     loop = AgentLoop(Policy(crm, store), store, send, model=settings.anthropic_model)
     try:
