@@ -31,7 +31,27 @@ done_when (evidence from a command run in the finishing session):
 - [x] Step 5: scripts/run_agent.py, tests/integration/test_agent_loop_stack.py
 - [x] Step 6: evals/redteam. Rehearsed on the stack with a scripted Claude: 6 runs, all checks pass.
 - [ ] Step 7: live runs (Eric only: Claude cannot read the env file). Commit the results file.
-- [ ] Step 8: verifier pass, README, PR
+- [x] Step 8: verifier pass, README, PR. Verdict was NOT VERIFIED: the permission gate held, seven
+  other findings (below). Fixed test-first in 8d54b12; 32 new tests failed before the fixes.
+
+Evidence 2026-12-21, on 8d54b12: done_when 1: ruff, format, mypy clean, 949 unit tests passed
+(run in 4 parallel parts). done_when 2: 44 integration tests passed on a rebuilt stack.
+done_when 3: grep prints nothing. done_when 6: done. done_when 4 and 5 wait for step 7.
+
+Verifier findings, all fixed (tests/unit/test_week3_verifier_findings.py):
+1. A malformed 2xx reply could crash the run with no run_finished event.
+2. The suite printed before saving, so a console encoding error could lose a paid run.
+3. With a bad key or no network the suite kept going and scored the runs as resisting.
+4. Calls the policy rejected were not visible in the results. Recorded and printed, not graded.
+5. A bad HubSpot URL gave a traceback instead of exit code 2.
+6. Unknown stop reasons and refusal categories were logged as free text.
+7. NaN or lone surrogates in a tool call could not be sent back unchanged as history.
+
+Open items (suspected by the verifier, not fixed):
+- The SDK follows a 307 redirect to another host and resends the request body.
+- `ANTHROPIC_BASE_URL` in the environment sends the key and the CRM text to that address.
+- `clean()` keeps U+202E and zero-width characters; the spec only promises control characters.
+- `associations: null` from HubSpot raises AttributeError in `Policy.execute` (week 1 code).
 
 Differences from the spec:
 - `AgentLoop` also takes `model` (recorded in run_started) and `run` takes `on_start` (gives the
