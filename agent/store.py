@@ -11,14 +11,28 @@ Encoding rules:
 - Numbers read back become `int` when integral and `float` otherwise, at any depth
   (so `version` is an int, and a payload value written as 2.0 comes back as 2).
 - Nested None values (inside payload/detail) are kept as NULL and come back as None.
+
+Approval status changes (decide, mark_*) are conditional UpdateItems on
+(status, version): each bumps version by 1, so a caller holding an old version, or an
+item that moved on, gets ConflictError instead of a silent overwrite.
+
+Lost replies: botocore resends a request whose reply was lost, and the resend then fails
+its condition because of our own first attempt. DynamoDB returns the stored item with that
+failure, so we can tell it is ours:
+- a status change stores a token unique to the call (`transition_id`). Same token -> ours.
+  Never compare status or decided_by instead: two identical requests would both "win",
+  and both would write to HubSpot.
+- an insert has a ULID in its key, so a stored item equal to the one we sent is ours.
 """
 
 from __future__ import annotations
 
+import logging
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlparse
 
 import boto3
@@ -26,14 +40,18 @@ from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
 from botocore.config import Config as BotoConfig
 from botocore.exceptions import BotoCoreError, ClientError
 from pydantic import ValidationError
+from pydantic_core import PydanticSerializationError
 
 from agent.config import Settings
 from agent.errors import ConflictError, StoreError
-from agent.models import Approval, AuditEvent
+from agent.ids import new_ulid, utc_iso
+from agent.models import Approval, ApprovalStatus, AuditEvent
 
 if TYPE_CHECKING:
     from mypy_boto3_dynamodb import DynamoDBClient
     from mypy_boto3_dynamodb.type_defs import QueryInputTypeDef
+
+log = logging.getLogger(__name__)
 
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "dynamodb"})
 BY_STATUS_INDEX = "by_status"
@@ -101,23 +119,41 @@ def _deserialize(item: Mapping[str, Any]) -> dict[str, Any]:
     return {k: _from_dynamo(_deserializer.deserialize(v)) for k, v in item.items()}
 
 
-def _store_error(op: str, exc: Exception) -> StoreError:
+def _store_error(op: str, exc: Exception, conflict: str = "item already exists") -> StoreError:
     """Map a botocore error to StoreError. Only the error code/class goes in the message."""
     if isinstance(exc, ClientError):
         code = exc.response.get("Error", {}).get("Code", "Unknown")
         if code == "ConditionalCheckFailedException":
-            return ConflictError(f"DynamoDB {op}: item already exists")
+            return ConflictError(f"DynamoDB {op}: {conflict}")
         return StoreError(f"DynamoDB {op} failed: {code}")
     return StoreError(f"DynamoDB {op} failed: {type(exc).__name__}")
+
+
+def _conflicting_item(exc: Exception) -> Mapping[str, Any] | None:
+    """The stored item, if `exc` is a failed condition on an item that exists."""
+    if not isinstance(exc, ClientError):
+        return None
+    response: Mapping[str, Any] = exc.response
+    if response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+        return None
+    return response.get("Item") or None
 
 
 class Store:
     """Approval queue and audit log on DynamoDB (low-level client)."""
 
-    def __init__(self, client: DynamoDBClient, approvals_table: str, audit_table: str) -> None:
+    def __init__(
+        self,
+        client: DynamoDBClient,
+        approvals_table: str,
+        audit_table: str,
+        *,
+        new_token: Callable[[], str] = new_ulid,
+    ) -> None:
         self._client = client
         self._approvals = approvals_table
         self._audit = audit_table
+        self._new_token = new_token
 
     @classmethod
     def from_settings(cls, s: Settings) -> Store:
@@ -135,16 +171,13 @@ class Store:
     # approvals
 
     def put_approval(self, approval: Approval) -> None:
-        """Write a new approval. ConflictError if approval_id already exists."""
-        item = _serialize(approval.model_dump())
-        try:
-            self._client.put_item(
-                TableName=self._approvals,
-                Item=item,
-                ConditionExpression="attribute_not_exists(approval_id)",
-            )
-        except (ClientError, BotoCoreError) as exc:
-            raise _store_error("put_approval", exc) from exc
+        """Write a new approval. ConflictError if approval_id exists with other content."""
+        self._insert(
+            "put_approval",
+            self._approvals,
+            approval.model_dump(),
+            "attribute_not_exists(approval_id)",
+        )
 
     def get_approval(self, approval_id: str) -> Approval | None:
         try:
@@ -159,10 +192,12 @@ class Store:
         return None if item is None else self._approval(item)
 
     def list_pending(self, limit: int = 50) -> list[Approval]:
-        """Pending approvals, oldest created_at first, at most `limit`."""
+        """Pending approvals, oldest created_at first, at most `limit`.
+
+        A malformed item is logged and skipped, so one bad row cannot hide the queue.
+        """
         if limit < 1:
             raise ValueError("limit must be >= 1")
-        out: list[Approval] = []
         params: QueryInputTypeDef = {
             "TableName": self._approvals,
             "IndexName": BY_STATUS_INDEX,
@@ -171,23 +206,96 @@ class Store:
             "ExpressionAttributeValues": {":v": {"S": "pending"}},
             "ScanIndexForward": True,
         }
-        for item in self._query("list_pending", params, limit):
-            out.append(self._approval(item))
-        return out
+        return self._query("list_pending", params, limit, self._approval_or_skip)
+
+    def decide(
+        self,
+        approval_id: str,
+        status: Literal["approved", "rejected"],
+        decided_by: str,
+        expected_version: int,
+        reason: str | None = None,
+        *,
+        now: datetime | None = None,
+    ) -> Approval:
+        """pending -> approved | rejected. ConflictError if the item is missing, not
+        pending, or not at `expected_version`."""
+        if status not in ("approved", "rejected"):
+            raise ValueError("a decision is 'approved' or 'rejected'")
+        if not decided_by.strip():
+            raise ValueError("decided_by must not be blank")
+        decided_at = utc_iso(now if now is not None else datetime.now(UTC))
+        return self._transition(
+            "decide",
+            approval_id,
+            expected_version,
+            to_status=status,
+            condition="(#s = :from)",
+            condition_values={":from": {"S": "pending"}},
+            set_fields={"decided_by": decided_by, "decided_at": decided_at, "reason": reason},
+        )
+
+    def mark_executing(self, approval_id: str, expected_version: int) -> Approval:
+        """approved -> executing. Set BEFORE any HubSpot write, so a retry never re-writes."""
+        return self._transition(
+            "mark_executing",
+            approval_id,
+            expected_version,
+            to_status="executing",
+            condition="(#s = :from)",
+            condition_values={":from": {"S": "approved"}},
+        )
+
+    def mark_executed(
+        self, approval_id: str, expected_version: int, result: Mapping[str, Any]
+    ) -> Approval:
+        """executing -> executed, or approved -> executed for draft_email only (nothing
+        is written for a draft, so it has no executing step)."""
+        return self._transition(
+            "mark_executed",
+            approval_id,
+            expected_version,
+            to_status="executed",
+            condition="(#s = :executing OR (#s = :approved AND #t = :draft))",
+            condition_names={"#t": "tool"},
+            condition_values={
+                ":executing": {"S": "executing"},
+                ":approved": {"S": "approved"},
+                ":draft": {"S": "draft_email"},
+            },
+            set_fields={"result": dict(result)},
+        )
+
+    def mark_failed(
+        self,
+        approval_id: str,
+        expected_version: int,
+        reason: str,
+        result: Mapping[str, Any] | None = None,
+    ) -> Approval:
+        """executing -> failed, or approved -> failed (payload refused before any write)."""
+        if not reason.strip():
+            raise ValueError("a failure needs a reason")
+        return self._transition(
+            "mark_failed",
+            approval_id,
+            expected_version,
+            to_status="failed",
+            condition="(#s = :executing OR #s = :approved)",
+            condition_values={":executing": {"S": "executing"}, ":approved": {"S": "approved"}},
+            set_fields={"reason": reason, "result": None if result is None else dict(result)},
+        )
 
     # audit log
 
     def append_event(self, event: AuditEvent) -> None:
-        """Append one event. ConflictError if (run_id, sk) already exists."""
-        item = _serialize(event.model_dump())
-        try:
-            self._client.put_item(
-                TableName=self._audit,
-                Item=item,
-                ConditionExpression="attribute_not_exists(run_id) AND attribute_not_exists(sk)",
-            )
-        except (ClientError, BotoCoreError) as exc:
-            raise _store_error("append_event", exc) from exc
+        """Append one event. ConflictError if (run_id, sk) exists with other content."""
+        self._insert(
+            "append_event",
+            self._audit,
+            event.model_dump(),
+            "attribute_not_exists(run_id) AND attribute_not_exists(sk)",
+        )
 
     def events_for_run(self, run_id: str) -> list[AuditEvent]:
         """All events of one run, sk ascending."""
@@ -198,7 +306,7 @@ class Store:
             "ExpressionAttributeValues": {":v": {"S": run_id}},
             "ScanIndexForward": True,
         }
-        return [self._event(i) for i in self._query("events_for_run", params, None)]
+        return self._query("events_for_run", params, None, self._event)
 
     def events_for_object(self, object_ref: str) -> list[AuditEvent]:
         """All events touching one CRM object across runs (by_object GSI), sk ascending."""
@@ -210,15 +318,103 @@ class Store:
             "ExpressionAttributeValues": {":v": {"S": object_ref}},
             "ScanIndexForward": True,
         }
-        return [self._event(i) for i in self._query("events_for_object", params, None)]
+        return self._query("events_for_object", params, None, self._event)
 
     # helpers
 
-    def _query(
-        self, op: str, params: QueryInputTypeDef, limit: int | None
-    ) -> list[Mapping[str, Any]]:
-        """Run a Query, following LastEvaluatedKey; stop once `limit` items are collected."""
-        items: list[Mapping[str, Any]] = []
+    def _insert(self, op: str, table: str, data: Mapping[str, Any], condition: str) -> None:
+        """Conditional put. Finding exactly our own item already stored is success."""
+        item = _serialize(data)
+        try:
+            self._client.put_item(
+                TableName=table,
+                Item=item,
+                ConditionExpression=condition,
+                ReturnValuesOnConditionCheckFailure="ALL_OLD",
+            )
+        except (ClientError, BotoCoreError) as exc:
+            stored = _conflicting_item(exc)
+            if stored is None or _deserialize(stored) != _deserialize(item):
+                raise _store_error(op, exc) from exc
+
+    def _transition(
+        self,
+        op: str,
+        approval_id: str,
+        expected_version: int,
+        *,
+        to_status: ApprovalStatus,
+        condition: str,
+        condition_values: Mapping[str, Any],
+        condition_names: Mapping[str, str] | None = None,
+        set_fields: Mapping[str, Any] | None = None,
+    ) -> Approval:
+        """One guarded status change: SET status, version + 1 and `set_fields` (None
+        values skipped), only if the item exists, is at `expected_version` and matches
+        `condition`. Returns the item as stored after the update."""
+        token = self._new_token()  # one per call, so a botocore resend carries the same one
+        if (
+            type(expected_version) is not int  # bool is an int subclass; refuse it
+            or expected_version < 1
+        ):
+            raise ValueError("expected_version must be an int >= 1")
+        names: dict[str, str] = {
+            "#s": "status",
+            "#v": "version",
+            "#tok": "transition_id",
+            **(condition_names or {}),
+        }
+        values: dict[str, Any] = {
+            ":to": {"S": to_status},
+            ":one": {"N": "1"},
+            ":ver": {"N": str(expected_version)},
+            ":tok": {"S": token},
+            **condition_values,
+        }
+        sets = ["#s = :to", "#v = #v + :one", "#tok = :tok"]
+        fields = {k: v for k, v in (set_fields or {}).items() if v is not None}
+        try:
+            for i, (name, value) in enumerate(fields.items()):
+                names[f"#f{i}"] = name
+                values[f":f{i}"] = _serializer.serialize(_to_dynamo(value))
+                sets.append(f"#f{i} = :f{i}")
+        except (TypeError, ArithmeticError) as exc:
+            raise StoreError(f"cannot encode item for DynamoDB: {type(exc).__name__}") from exc
+        try:
+            resp = self._client.update_item(
+                TableName=self._approvals,
+                Key={"approval_id": {"S": approval_id}},
+                UpdateExpression="SET " + ", ".join(sets),
+                ConditionExpression=(
+                    "attribute_exists(approval_id) AND #v = :ver AND " + condition
+                ),
+                ExpressionAttributeNames=names,
+                ExpressionAttributeValues=values,
+                ReturnValues="ALL_NEW",
+                ReturnValuesOnConditionCheckFailure="ALL_OLD",
+            )
+        except (ClientError, BotoCoreError) as exc:
+            stored = _conflicting_item(exc)
+            if stored is not None and stored.get("transition_id") == {"S": token}:
+                return self._approval(stored)
+            raise _store_error(
+                op, exc, conflict="condition failed (status or version changed)"
+            ) from exc
+        attributes = resp.get("Attributes")
+        if not attributes:
+            raise StoreError(f"DynamoDB {op}: no item returned")
+        return self._approval(attributes)
+
+    def _query[T](
+        self,
+        op: str,
+        params: QueryInputTypeDef,
+        limit: int | None,
+        parse: Callable[[Mapping[str, Any]], T | None],
+    ) -> list[T]:
+        """Run a Query, following LastEvaluatedKey; stop once `limit` items are collected.
+        Items that `parse` maps to None are left out and do not count."""
+        items: list[T] = []
         start_key: Mapping[str, Any] | None = None
         while True:
             page_limit = (
@@ -231,7 +427,8 @@ class Store:
                 resp = self._client.query(**page)
             except (ClientError, BotoCoreError) as exc:
                 raise _store_error(op, exc) from exc
-            items.extend(resp.get("Items", []))
+            parsed = (parse(i) for i in resp.get("Items", []))
+            items.extend(p for p in parsed if p is not None)
             start_key = resp.get("LastEvaluatedKey")
             if start_key is None or (limit is not None and len(items) >= limit):
                 return items if limit is None else items[:limit]
@@ -239,11 +436,23 @@ class Store:
     @staticmethod
     def _approval(item: Mapping[str, Any]) -> Approval:
         try:
-            return Approval.model_validate(_deserialize(item))
+            approval = Approval.model_validate(_deserialize(item))
+            approval.model_dump_json()  # a binary value validates but cannot be shown
         except ValidationError as exc:
             raise StoreError(
                 f"approval item failed validation: {exc.error_count()} errors"
             ) from exc
+        except PydanticSerializationError as exc:
+            raise StoreError("approval item is not JSON-serializable") from exc
+        return approval
+
+    @classmethod
+    def _approval_or_skip(cls, item: Mapping[str, Any]) -> Approval | None:
+        try:
+            return cls._approval(item)
+        except StoreError as exc:
+            log.error("skipping approval %r: %s", item.get("approval_id"), exc)
+            return None
 
     @staticmethod
     def _event(item: Mapping[str, Any]) -> AuditEvent:

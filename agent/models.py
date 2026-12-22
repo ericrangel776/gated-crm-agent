@@ -19,7 +19,9 @@ from pydantic import (
 )
 from pydantic_core import PydanticCustomError
 
-ApprovalStatus = Literal["pending", "approved", "rejected", "executed", "failed"]
+# pending -> rejected | approved -> executing -> executed | failed
+# draft_email skips executing: approved -> executed (nothing is sent).
+ApprovalStatus = Literal["pending", "approved", "rejected", "executing", "executed", "failed"]
 GatedTool = Literal["propose_note", "propose_deal_update", "draft_email"]
 EventType = Literal[
     "tool_call",
@@ -28,6 +30,7 @@ EventType = Literal[
     "approval_requested",
     "approval_decided",
     "write_executed",
+    "write_failed",
 ]
 
 
@@ -47,6 +50,10 @@ class Approval(BaseModel):
     decided_by: str | None = None
     decided_at: str | None = None
     version: int = Field(default=1, ge=1)
+    reason: str | None = None
+    result: dict[str, Any] | None = None
+    # Which Store call made the last status change (see agent/store.py). Not a credential.
+    transition_id: str | None = None
 
 
 class AuditEvent(BaseModel):
@@ -88,7 +95,8 @@ CrmId = Annotated[str, StringConstraints(pattern=r"^[0-9]{1,20}$")]
 Cursor = Annotated[str, StringConstraints(pattern=r"^[0-9]{1,10}$")]
 SearchText = Annotated[str, StringConstraints(min_length=1, max_length=200)]
 SearchLimit = Annotated[int, Field(ge=1, le=50)]
-NoteBody = Annotated[str, StringConstraints(min_length=1, max_length=5000)]
+# `\S`: at least one visible character, since a blank note is refused at write time.
+NoteBody = Annotated[str, StringConstraints(min_length=1, max_length=5000, pattern=r"\S")]
 # Non-negative decimal, at most 2 places: "0", "8400", "9100.50". No sign, exponent or comma.
 Amount = Annotated[str, StringConstraints(pattern=r"^[0-9]{1,15}(\.[0-9]{1,2})?$")]
 # A date or HubSpot's UTC timestamp form; checked for a real calendar date below.
@@ -221,3 +229,24 @@ class DraftEmailInput(BaseModel):
     contact_id: CrmId
     subject: Subject
     body: NoteBody
+
+
+# ---------------------------------------------------------------- approval decisions
+
+DecisionReason = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
+
+
+class DecisionInput(BaseModel):
+    """Body of POST /approvals/{id}/approve and /reject. The approver comes from the
+    X-Approver header, never from the body, so `decided_by` is not a field here."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    # Upper bound: DynamoDB numbers hold 38 digits, and no item gets near this.
+    expected_version: int = Field(ge=1, le=2**53 - 1)
+    reason: DecisionReason | None = None
+
+    @field_validator("reason")
+    @classmethod
+    def _blank_is_none(cls, value: str | None) -> str | None:
+        return value or None

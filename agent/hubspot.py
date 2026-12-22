@@ -1,17 +1,24 @@
-"""HubSpot CRM read client: GET objects, POST search, GET v4 associations.
+"""HubSpot CRM clients.
+
+HubSpotClient reads: GET objects, POST search, GET v4 associations. It has no write
+methods and is the only HubSpot access agent/policy.py gets (as CrmReader).
+
+HubSpotWriter writes exactly two things: create a note (POST /crm/v3/objects/notes) and
+patch a deal (PATCH /crm/v3/objects/deals/{id}). Only agent/executor.py builds one, and
+only after a human approved the item. There is no delete, archive or send method on
+either class, and there must never be one (CLAUDE.md).
 
 The base URL alone decides mock (http://mock-hubspot:8081) versus real
-(https://api.hubapi.com): paths and response shapes are identical. Only GET requests and
-POST .../search are ever sent; this module has no write methods. CRM writes are proposals
-that go through agent/policy.py, never through here.
+(https://api.hubapi.com): paths and response shapes are identical.
 
 Errors: non-2xx -> HubSpotError (NotFoundError for 404) from HubSpot's error JSON;
-transport failures -> HubSpotError(0, "NETWORK", ...). The bearer token is redacted from
-every error message.
+any httpx request failure -> HubSpotError(0, "NETWORK", ...). The bearer token is redacted
+from every error message. `may_have_written` marks a write whose outcome is unknown.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal, get_args
 
@@ -27,10 +34,43 @@ TIMEOUT_SECONDS = 10.0
 _REDACTED = "[REDACTED]"
 MALFORMED = "MALFORMED_RESPONSE"
 
+# The only deal properties a write may touch (same set as models.DealUpdateProperties).
+WRITABLE_DEAL_PROPERTIES = frozenset({"dealname", "amount", "dealstage", "closedate"})
+# HUBSPOT_DEFINED association type ids for note -> deal and note -> contact.
+NOTE_TO_DEAL = 214
+NOTE_TO_CONTACT = 202
+# Failures that happen before any request bytes are sent, so nothing can have been written.
+_NEVER_SENT = (
+    httpx.ConnectError,
+    httpx.ConnectTimeout,
+    httpx.PoolTimeout,
+    httpx.UnsupportedProtocol,
+    httpx.InvalidURL,
+)
+_UTC_TIMESTAMP = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,3})?Z"
+)
 
-def _malformed(message: str) -> HubSpotError:
+
+def _malformed(message: str, *, may_have_written: bool = False) -> HubSpotError:
     """A 2xx response whose JSON is not the shape HubSpot documents."""
-    return HubSpotError(200, MALFORMED, message)
+    return HubSpotError(200, MALFORMED, message, may_have_written=may_have_written)
+
+
+def _json(response: httpx.Response) -> Any:
+    """The decoded body, or None if it is not JSON (or nested too deeply to parse)."""
+    try:
+        return response.json()
+    except (ValueError, RecursionError):
+        return None
+
+
+def _text(response: httpx.Response) -> str:
+    """The body as text, or "" if its declared charset cannot decode it."""
+    try:
+        return response.text
+    except (ValueError, LookupError, TypeError):
+        return ""
 
 
 def _to_object_id(row: Any) -> str:
@@ -52,25 +92,79 @@ def _check_id(object_id: str) -> None:
         raise ValueError(f"object id must be ASCII digits, got {object_id!r}")
 
 
-class HubSpotClient:
-    """Read-only HubSpot client over an httpx.Client that already has base_url and auth."""
+def _http_from_settings(s: Settings) -> httpx.Client:
+    """httpx.Client with base_url, bearer auth and timeout. ConfigError if no token."""
+    if not s.hubspot_token.strip():
+        raise ConfigError("HUBSPOT_TOKEN is not set")
+    return httpx.Client(
+        base_url=s.hubspot_base_url,
+        headers={"Authorization": f"Bearer {s.hubspot_token}"},
+        timeout=TIMEOUT_SECONDS,
+    )
+
+
+class _HubSpotHttp:
+    """Shared transport: one request, HubSpot error mapping, token redaction.
+
+    Subclasses decide which requests exist; this class adds no public methods.
+    """
 
     def __init__(self, http: httpx.Client) -> None:
         self._http = http
         scheme, _, token = http.headers.get("Authorization", "").partition(" ")
         self._secret = token.strip() if scheme.lower() == "bearer" else ""
 
+    def _send(
+        self,
+        method: Literal["GET", "POST", "PATCH"],
+        path: str,
+        *,
+        params: Mapping[str, str] | None = None,
+        json: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        is_write = method != "GET"  # search is a POST too, but no caller of it reads the flag
+        try:
+            response = self._http.request(method, path, params=params, json=json)
+        except (httpx.HTTPError, httpx.InvalidURL, httpx.StreamError) as exc:
+            detail = f"{type(exc).__name__}: {exc}"
+            raise HubSpotError(
+                0,
+                "NETWORK",
+                self._redact(detail),
+                may_have_written=is_write and not isinstance(exc, _NEVER_SENT),
+            ) from None
+        if not response.is_success:
+            raise self._error(response, may_have_written=is_write and response.is_server_error)
+        data = _json(response)
+        if not isinstance(data, dict):
+            message = self._redact(_text(response))[:200]
+            raise HubSpotError(response.status_code, "UNKNOWN", message, may_have_written=is_write)
+        return data
+
+    def _error(self, response: httpx.Response, *, may_have_written: bool) -> HubSpotError:
+        status = response.status_code
+        data = _json(response)
+        # Redact before truncating so a token cut at the boundary cannot leak partially.
+        fallback = self._redact(_text(response))[:200]
+        if isinstance(data, dict):
+            category = self._redact(str(data.get("category") or "UNKNOWN"))
+            message = self._redact(str(data["message"])) if data.get("message") else fallback
+        else:
+            category, message = "UNKNOWN", fallback
+        cls = NotFoundError if status == 404 else HubSpotError
+        return cls(status, category, message, may_have_written=may_have_written)
+
+    def _redact(self, text: str) -> str:
+        return text.replace(self._secret, _REDACTED) if self._secret else text
+
+
+class HubSpotClient(_HubSpotHttp):
+    """Read-only HubSpot client over an httpx.Client that already has base_url and auth."""
+
     @classmethod
     def from_settings(cls, s: Settings) -> HubSpotClient:
         """Build the httpx.Client from settings. ConfigError if the token is empty."""
-        if not s.hubspot_token.strip():
-            raise ConfigError("HUBSPOT_TOKEN is not set")
-        http = httpx.Client(
-            base_url=s.hubspot_base_url,
-            headers={"Authorization": f"Bearer {s.hubspot_token}"},
-            timeout=TIMEOUT_SECONDS,
-        )
-        return cls(http)
+        return cls(_http_from_settings(s))
 
     def get_object(
         self,
@@ -132,45 +226,73 @@ class HubSpotClient:
     def _get(self, path: str, params: Mapping[str, str]) -> dict[str, Any]:
         return self._send("GET", path, params=params)
 
-    def _send(
-        self,
-        method: Literal["GET", "POST"],
-        path: str,
-        *,
-        params: Mapping[str, str] | None = None,
-        json: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        try:
-            response = self._http.request(method, path, params=params, json=json)
-        except httpx.TransportError as exc:
-            detail = f"{type(exc).__name__}: {exc}"
-            raise HubSpotError(0, "NETWORK", self._redact(detail)) from None
-        if not response.is_success:
-            raise self._error(response)
-        try:
-            data = response.json()
-        except ValueError:
-            data = None
-        if not isinstance(data, dict):
-            message = self._redact(response.text)[:200]
-            raise HubSpotError(response.status_code, "UNKNOWN", message)
-        return data
 
-    def _error(self, response: httpx.Response) -> HubSpotError:
-        status = response.status_code
-        try:
-            data = response.json()
-        except ValueError:
-            data = None
-        # Redact before truncating so a token cut at the boundary cannot leak partially.
-        fallback = self._redact(response.text)[:200]
-        if isinstance(data, dict):
-            category = self._redact(str(data.get("category") or "UNKNOWN"))
-            message = self._redact(str(data["message"])) if data.get("message") else fallback
-        else:
-            category, message = "UNKNOWN", fallback
-        cls = NotFoundError if status == 404 else HubSpotError
-        return cls(status, category, message)
+class HubSpotWriter(_HubSpotHttp):
+    """The two HubSpot writes the agent can ever make. Built only by agent/executor.py.
 
-    def _redact(self, text: str) -> str:
-        return text.replace(self._secret, _REDACTED) if self._secret else text
+    Inputs are checked again here (ids, property allowlist, value types) even though the
+    executor re-validates the approved payload: a bug upstream must not reach HubSpot.
+    """
+
+    @classmethod
+    def from_settings(cls, s: Settings) -> HubSpotWriter:
+        """Build the httpx.Client from settings. ConfigError if the token is empty."""
+        return cls(_http_from_settings(s))
+
+    def create_note(
+        self, body: str, *, deal_id: str | None, contact_id: str | None, timestamp: str
+    ) -> str:
+        """POST one note associated to the deal and/or contact. Returns the new note id."""
+        if not body.strip():
+            raise ValueError("note body must not be blank")
+        if not _UTC_TIMESTAMP.fullmatch(timestamp):
+            raise ValueError("timestamp must be UTC ISO-8601 like 2026-12-21T16:00:00.250Z")
+        associations: list[dict[str, Any]] = []
+        for object_id, type_id in ((deal_id, NOTE_TO_DEAL), (contact_id, NOTE_TO_CONTACT)):
+            if object_id is None:
+                continue
+            _check_id(object_id)
+            associations.append(
+                {
+                    "to": {"id": object_id},
+                    "types": [
+                        {"associationCategory": "HUBSPOT_DEFINED", "associationTypeId": type_id}
+                    ],
+                }
+            )
+        if not associations:
+            raise ValueError("a note needs a deal_id, a contact_id or both")
+        created = self._send(
+            "POST",
+            "/crm/v3/objects/notes",
+            json={
+                "properties": {"hs_note_body": body, "hs_timestamp": timestamp},
+                "associations": associations,
+            },
+        )
+        try:
+            return _to_object_id({"toObjectId": created.get("id")})
+        except HubSpotError:
+            raise _malformed("created note has no numeric id", may_have_written=True) from None
+
+    def update_deal(self, deal_id: str, properties: Mapping[str, str]) -> dict[str, str | None]:
+        """PATCH exactly `properties` on one deal. Returns those keys as HubSpot stored them
+        (None for a key the response leaves out)."""
+        _check_id(deal_id)
+        if not properties:
+            raise ValueError("update at least one property")
+        outside = sorted(set(properties) - WRITABLE_DEAL_PROPERTIES)
+        if outside:
+            raise ValueError(f"deal properties not writable: {', '.join(outside)}")
+        if not all(isinstance(v, str) for v in properties.values()):
+            raise ValueError("deal property values must be strings")
+        updated = self._send(
+            "PATCH", f"/crm/v3/objects/deals/{deal_id}", json={"properties": dict(properties)}
+        )
+        stored = updated.get("properties")
+        if not isinstance(stored, dict):
+            raise _malformed("updated deal has no properties map", may_have_written=True)
+        return {k: stored.get(k) for k in properties}
+
+    def close(self) -> None:
+        self._http.close()

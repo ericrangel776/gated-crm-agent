@@ -28,6 +28,9 @@ services:
       - "8080:8080"
     environment:
       HUBSPOT_BASE_URL: http://mock-hubspot:8081
+      # Placeholder for the mock, which accepts any bearer token. Not a secret; a real
+      # HubSpot token never goes in this file (it lives only in .env).
+      HUBSPOT_TOKEN: mock-local-token
       DYNAMODB_ENDPOINT: http://dynamodb:8000
       AWS_REGION: us-east-1
       AWS_ACCESS_KEY_ID: local

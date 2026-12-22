@@ -442,7 +442,7 @@ class Policy:
 
     @staticmethod
     def _hubspot_detail(exc: HubSpotError) -> dict[str, Any]:
-        category = exc.category if _SAFE_CATEGORY.match(exc.category) else "UNKNOWN"
+        category = exc.category if _SAFE_CATEGORY.fullmatch(exc.category) else "UNKNOWN"
         return {"status": exc.status, "category": category}
 
     def _event(

@@ -8,13 +8,20 @@ class ConfigError(Exception):
 
 
 class HubSpotError(Exception):
-    """A HubSpot call failed. `status` is 0 for transport errors (no HTTP response)."""
+    """A HubSpot call failed. `status` is 0 for transport errors (no HTTP response).
 
-    def __init__(self, status: int, category: str, message: str) -> None:
+    `may_have_written` is True when a write request may have taken effect even though it
+    failed for us: a timeout after sending, a 5xx, or a 2xx we could not read.
+    """
+
+    def __init__(
+        self, status: int, category: str, message: str, *, may_have_written: bool = False
+    ) -> None:
         super().__init__(f"HubSpot {status} {category}: {message}")
         self.status = status
         self.category = category
         self.message = message
+        self.may_have_written = may_have_written
 
 
 class NotFoundError(HubSpotError):

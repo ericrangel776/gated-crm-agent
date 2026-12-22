@@ -123,6 +123,7 @@ def test_put_approval_sends_conditional_put_without_none_attributes(
             "TableName": APPROVALS,
             "Item": _approval_item(),  # object_ref, decided_by, decided_at omitted
             "ConditionExpression": "attribute_not_exists(approval_id)",
+            "ReturnValuesOnConditionCheckFailure": "ALL_OLD",
         },
     )
     store.put_approval(_approval())
@@ -247,6 +248,7 @@ def test_append_event_conditional_put(store: Store, stub: Stubber) -> None:
             "TableName": AUDIT,
             "Item": _event_item(),
             "ConditionExpression": "attribute_not_exists(run_id) AND attribute_not_exists(sk)",
+            "ReturnValuesOnConditionCheckFailure": "ALL_OLD",
         },
     )
     store.append_event(_event())
@@ -262,6 +264,7 @@ def test_append_event_without_object_ref_omits_attribute(store: Store, stub: Stu
             "TableName": AUDIT,
             "Item": item,
             "ConditionExpression": "attribute_not_exists(run_id) AND attribute_not_exists(sk)",
+            "ReturnValuesOnConditionCheckFailure": "ALL_OLD",
         },
     )
     store.append_event(_event(object_ref=None))
