@@ -1,0 +1,106 @@
+"""Give the agent one task from the command line.
+
+    uv run --env-file .env python -m scripts.run_agent "Summarize deal 1006"
+
+Reads the CRM, sends what it reads to Anthropic, and queues any write as a pending approval.
+Nothing here can approve one. Exit codes: 0 completed, 1 any other outcome, 2 bad input or
+configuration (nothing was sent).
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import sys
+import unicodedata
+from collections.abc import Callable, Sequence
+from urllib.parse import urlparse
+
+from agent.config import Settings, load_settings
+from agent.errors import ConfigError, StoreError
+from agent.hubspot import HubSpotClient
+from agent.loop import AgentLoop, RunResult, SendMessages, anthropic_sender
+from agent.policy import Policy
+from agent.store import Store
+
+ACTOR = "agent:cli"
+APPROVALS_URL = "http://localhost:8080/approvals"  # the compose `agent` service
+
+
+def clean(text: str) -> str:
+    """Drop control characters (except newline and tab) and lone surrogates, so CRM text
+    repeated in an answer cannot send escape codes to the terminal."""
+    return "".join(c for c in text if c in "\n\t" or unicodedata.category(c) not in ("Cc", "Cs"))
+
+
+def host_of(url: str) -> str:
+    """Host and port only: a URL may carry a user name and password."""
+    return urlparse(url).netloc.rpartition("@")[2] or "(no host)"
+
+
+def print_result(result: RunResult) -> None:
+    print()
+    print(clean(result.text).strip() or "(no answer)")
+    print()
+    detail = f" ({clean(result.detail)})" if result.detail else ""
+    print(f"status: {result.status}{detail}")
+    print(f"run: {result.run_id}")
+    u = result.usage
+    print(
+        f"usage: requests={result.requests} tool_calls={result.tool_calls} input={u.input} "
+        f"output={u.output} cache_read={u.cache_read} cache_write={u.cache_write}"
+    )
+    print(f"pending approvals: {len(result.approval_ids)}")
+    for approval_id in result.approval_ids:
+        print(f"  {approval_id}  {APPROVALS_URL}/{approval_id}")
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    settings: Settings | None = None,
+    make_sender: Callable[[Settings], SendMessages] = anthropic_sender,
+) -> int:
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        # A Windows pipe may not be UTF-8; losing one character beats losing the answer.
+        sys.stdout.reconfigure(errors="replace")
+    parser = argparse.ArgumentParser(description="Give the CRM agent one task.")
+    parser.add_argument("task", help='for example "Summarize deal 1006"')
+    task: str = parser.parse_args(argv).task
+
+    settings = settings or load_settings()
+    run_ids: list[str] = []
+    try:
+        send = make_sender(settings)
+        store = Store.from_settings(settings)
+        crm = HubSpotClient.from_settings(settings)
+    except (ConfigError, ValueError) as exc:  # ValueError: botocore refuses a bad endpoint URL
+        print(f"configuration error: {exc}. See .env.example.", file=sys.stderr)
+        return 2
+
+    print(f"HubSpot: {host_of(settings.hubspot_base_url)}")
+    print(f"Model: {settings.anthropic_model} (CRM text the agent reads is sent to Anthropic)")
+    loop = AgentLoop(Policy(crm, store), store, send, model=settings.anthropic_model)
+    try:
+        result = loop.run(task, ACTOR, on_start=run_ids.append)
+    except StoreError as exc:
+        print(f"run {run_ids[-1]} stopped: {exc}", file=sys.stderr)
+        print("Approvals it already queued stay pending.", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        run_id = run_ids[-1] if run_ids else "(not started)"
+        print(f"run {run_id} interrupted. Approvals it queued stay pending.", file=sys.stderr)
+        return 1
+    except ValueError as exc:
+        if run_ids:  # not the task check: a bug, so show it
+            raise
+        print(f"bad task: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        crm.close()
+    print_result(result)
+    return 0 if result.status == "completed" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
