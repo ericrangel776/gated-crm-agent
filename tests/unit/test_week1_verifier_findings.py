@@ -136,3 +136,63 @@ def test_utc_iso_uses_converted_milliseconds():
     tz = timezone(timedelta(seconds=1, microseconds=500000))
     dt = datetime(2026, 12, 21, 10, 4, 5, 123000, tzinfo=tz)
     assert utc_iso(dt) == "2026-12-21T10:04:03.623Z"
+
+
+# Null or wrong-typed sections in a 2xx reply (found in the week 3 verifier pass) ----
+
+
+def deal_with(associations: Any) -> dict[str, Any]:
+    return {"id": "1", "properties": {}, "associations": associations}
+
+
+@pytest.mark.parametrize(
+    "associations", [None, {"contacts": None}, {"contacts": {"results": None}}]
+)
+def test_get_deal_treats_null_associations_as_none_linked(associations):
+    result = policy(client(deal_with(associations)), Sink()).execute(
+        "get_deal", {"deal_id": "1"}, CTX
+    )
+    assert result.ok, result.error
+    assert result.data == {"id": "1", "properties": {}, "contact_ids": []}
+
+
+@pytest.mark.parametrize(
+    "associations",
+    ["x", [], {"contacts": "x"}, {"contacts": {"results": {}}}, {"contacts": {"results": [1]}}],
+)
+def test_get_deal_reports_wrong_typed_associations_as_a_crm_error(associations):
+    sink = Sink()
+    result = policy(client(deal_with(associations)), sink).execute(
+        "get_deal", {"deal_id": "1"}, CTX
+    )
+    assert result.error == "crm error: 200 MALFORMED_RESPONSE"
+    assert [e.event_type for e in sink.events] == ["tool_error"]
+
+
+@pytest.mark.parametrize("paging", [None, {"next": None}, {"next": {"after": None}}])
+@pytest.mark.parametrize("tool", ["search_deals", "search_contacts"])
+def test_search_treats_null_paging_as_the_last_page(tool, paging):
+    body = {"total": 0, "results": [], "paging": paging}
+    result = policy(client(body), Sink()).execute(tool, {}, CTX)
+    assert result.data == {"total": 0, "results": [], "next_after": None}
+
+
+@pytest.mark.parametrize("paging", ["x", {"next": "x"}])
+def test_search_reports_wrong_typed_paging_as_a_crm_error(paging):
+    body = {"total": 0, "results": [], "paging": paging}
+    result = policy(client(body), Sink()).execute("search_deals", {}, CTX)
+    assert result.error == "crm error: 200 MALFORMED_RESPONSE"
+
+
+@pytest.mark.parametrize(
+    "body", [{"results": None}, {"results": [], "paging": None}, {"paging": {"next": None}}]
+)
+def test_get_notes_treats_null_sections_as_no_notes(body):
+    result = policy(client(body), Sink()).execute("get_notes", {"deal_id": "1"}, CTX)
+    assert result.data == {"total": 0, "results": [], "next_after": None}
+
+
+@pytest.mark.parametrize("body", [{"results": 5}, {"results": [], "paging": "x"}])
+def test_get_notes_reports_wrong_types_as_a_crm_error(body):
+    result = policy(client(body), Sink()).execute("get_notes", {"deal_id": "1"}, CTX)
+    assert result.error == "crm error: 200 MALFORMED_RESPONSE"

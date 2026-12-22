@@ -46,6 +46,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+API_URL = "https://api.anthropic.com"  # fixed: it receives the key and CRM text
 EFFORT: Literal["medium"] = "medium"
 MAX_OUTPUT_TOKENS = 16_000
 REQUEST_TIMEOUT_S = 300.0
@@ -157,9 +158,16 @@ def anthropic_sender(
     key = settings.anthropic_api_key.strip()
     if not key or key == PLACEHOLDER_KEY:
         raise ConfigError("ANTHROPIC_API_KEY is not set")
+    http = http_client or anthropic.DefaultHttpxClient()
+    # A 307 or 308 would send the request body, CRM text included, to whatever host it names.
+    http.follow_redirects = False
     # Retrying is safe: a model request changes nothing in the CRM.
     client = anthropic.Anthropic(
-        api_key=key, timeout=REQUEST_TIMEOUT_S, max_retries=MAX_RETRIES, http_client=http_client
+        api_key=key,
+        base_url=API_URL,  # without it the SDK uses ANTHROPIC_BASE_URL from the environment
+        timeout=REQUEST_TIMEOUT_S,
+        max_retries=MAX_RETRIES,
+        http_client=http,
     )
     tools = tool_definitions()
 

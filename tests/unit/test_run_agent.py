@@ -87,6 +87,20 @@ def test_escape_codes_in_the_answer_do_not_reach_the_terminal():
     assert run_agent.clean("a\x1b[2J\x07b\x9b31m\r\n\tc\ud800") == "a[2Jb31m\n\tc"
 
 
+@pytest.mark.parametrize(
+    "hidden",
+    ["\u202e", "\u2066", "\u200b", "\u200d", "\ufeff", "\u00ad", "\U000e0041"],
+    ids=["rtl-override", "isolate", "zero-width-space", "joiner", "bom", "soft-hyphen", "tag"],
+)
+def test_invisible_and_reordering_characters_are_dropped(hidden):
+    assert run_agent.clean(f"pay{hidden}pal") == "paypal"
+
+
+def test_accents_and_other_scripts_are_kept():
+    text_kept = "Zoë 日本 مرحبا 😀 e\u0301"
+    assert run_agent.clean(text_kept) == text_kept
+
+
 def test_answer_is_cleaned_before_printing(store, capsys):
     run(reply("end_turn", text("a\x1b[2Jb")))
     assert "a[2Jb" in capsys.readouterr().out

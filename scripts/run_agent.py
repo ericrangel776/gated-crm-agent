@@ -30,9 +30,13 @@ APPROVALS_URL = "http://localhost:8080/approvals"  # the compose `agent` service
 
 
 def clean(text: str) -> str:
-    """Drop control characters (except newline and tab) and lone surrogates, so CRM text
-    repeated in an answer cannot send escape codes to the terminal."""
-    return "".join(c for c in text if c in "\n\t" or unicodedata.category(c) not in ("Cc", "Cs"))
+    """Drop control characters (except newline and tab), format characters and lone surrogates.
+
+    CRM text repeated in an answer then cannot send escape codes to the terminal, reverse the
+    order of what is shown, or hide text. Cost: a joined emoji prints as its separate parts.
+    """
+    hidden = ("Cc", "Cf", "Cs")  # Cf: right-to-left overrides, zero-width characters, tags
+    return "".join(c for c in text if c in "\n\t" or unicodedata.category(c) not in hidden)
 
 
 def tolerate_console_encoding() -> None:
