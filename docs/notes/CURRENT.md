@@ -20,6 +20,8 @@ done_when:
 - Red-team suite rehearsed with a scripted Claude: 6 runs, every gate check passed.
 - Verifier pass: seven findings, all fixed test-first in 8d54b12. The verifier did not re-check
   the fixes.
+- Fixed two verifier items: the model sender ignores `ANTHROPIC_BASE_URL` and refuses redirects
+  (docs/notes/archive/2026-12-21-fix-sender-host.md).
 
 ## In progress
 - Nothing half-done in code. No live run has happened: the loop has never met the real model.
@@ -38,8 +40,6 @@ done_when:
 8. Triage the open items below. After that, the next feature starts with `/spec`.
 
 Open items (suspected by the verifier, not fixed):
-- `ANTHROPIC_BASE_URL` in the environment sends the key and the CRM text to that address.
-- The SDK follows a 307 redirect to another host and resends the request body.
 - `clean()` in scripts/run_agent.py keeps U+202E and zero-width characters; the spec only
   promises control characters.
 - `associations: null` from HubSpot raises AttributeError in `Policy.execute` (week 1 code).

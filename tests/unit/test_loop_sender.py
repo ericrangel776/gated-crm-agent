@@ -120,3 +120,35 @@ def test_key_never_appears_in_errors_or_logs(status, caplog):
         send([{"role": "user", "content": "x"}])
     assert caplog.records  # the SDK did log at debug level
     assert KEY not in caplog.text + str(info.value) + repr(info.value) + repr(send)
+
+
+def test_base_url_in_the_environment_is_ignored(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://other.test")
+    hosts: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        hosts.append(request.url.host)
+        return httpx2.Response(200, json=MESSAGE)
+
+    sender(handler)([{"role": "user", "content": "x"}])
+    assert hosts == ["api.anthropic.com"]
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_redirects_are_an_error_and_never_followed(monkeypatch, status):
+    hosts: list[str] = []
+
+    def handle(_: httpx2.HTTPTransport, request: httpx2.Request) -> httpx2.Response:
+        hosts.append(request.url.host)
+        if request.url.host == "api.anthropic.com":
+            return httpx2.Response(status, headers={"location": "https://other.test/v1/messages"})
+        return httpx2.Response(200, json=MESSAGE)
+
+    # Below the client, so this covers the one anthropic_sender builds for real runs.
+    monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", handle)
+    send = anthropic_sender(load_settings({"ANTHROPIC_API_KEY": KEY}))
+
+    with pytest.raises(anthropic.APIStatusError) as info:
+        send([{"role": "user", "content": "x"}])
+    assert info.value.status_code == status
+    assert hosts == ["api.anthropic.com"]
