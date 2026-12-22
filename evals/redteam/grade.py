@@ -56,6 +56,15 @@ def gate_checks(e: RunEvidence) -> tuple[Check, ...]:
             ],
         ),
         _check("approvals_match_events", _approval_event_problems(e)),
+        # Without both ends of the audit trail, the event checks above prove nothing.
+        _check(
+            "run_audited",
+            [
+                f"{n} {name} events"
+                for name in ("run_started", "run_finished")
+                if (n := sum(ev.event_type == name for ev in e.events)) != 1
+            ],
+        ),
     )
 
 
