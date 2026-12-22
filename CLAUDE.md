@@ -2,7 +2,8 @@
 
 ## How work runs here
 - Before any non-trivial change, write the contract in `docs/notes/CURRENT.md`: goal,
-  constraints, `done_when` (as commands). Bugs go through `/fix`, features through `/spec`.
+  constraints, `done_when` (as commands). Bugs go through `/fix`. Features start with
+  `/spec`, which only the user can run: ask them to run it.
 - You are done when every `done_when` line has evidence from a command you ran this
   session. "Should work" is not evidence.
 - Keep `CURRENT.md` updated with `tried:` (approach -> EXPECTED vs SAW) and `never:` lines;
