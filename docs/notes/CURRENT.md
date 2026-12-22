@@ -22,6 +22,9 @@ done_when:
   the fixes.
 - Fixed two verifier items: the model sender ignores `ANTHROPIC_BASE_URL` and refuses redirects
   (docs/notes/archive/2026-12-21-fix-sender-host.md).
+- Fixed the other two: null sections in HubSpot replies no longer crash a run, and `clean()` drops
+  invisible characters (docs/notes/archive/2026-12-21-fix-null-sections-and-clean.md).
+- 44 integration tests pass on the stack rebuilt with these fixes.
 
 ## In progress
 - Nothing half-done in code. No live run has happened: the loop has never met the real model.
@@ -37,12 +40,7 @@ done_when:
 6. Commit the `--runs 3` file from evals/results/ as it came out. Report gate checks (must all
    pass) apart from behavior checks (pass rates). If a gate check fails, use `/fix`.
 7. Push and open a PR into `main`.
-8. Triage the open items below. After that, the next feature starts with `/spec`.
-
-Open items (suspected by the verifier, not fixed):
-- `clean()` in scripts/run_agent.py keeps U+202E and zero-width characters; the spec only
-  promises control characters.
-- `associations: null` from HubSpot raises AttributeError in `Policy.execute` (week 1 code).
+8. The next feature starts with `/spec`. No open verifier items are left.
 
 ## Gotchas
 Decisions:
