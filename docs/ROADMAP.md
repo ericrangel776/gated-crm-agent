@@ -13,7 +13,7 @@ only where one logged-in owner can start it.
 | What it does | Replays recorded runs; approve and reject are simulated in the browser | Runs the real agent |
 | Claude calls | None | Capped per run and per day |
 | Data | The made-up CRM fixtures | Mock CRM or a HubSpot test account, never real customers |
-| Hosting | Static site | AWS Lambda and DynamoDB, set up with Terraform |
+| Hosting | Static site on Cloudflare Workers: https://gated-crm-agent.ericrangel776.workers.dev | AWS Lambda and DynamoDB, set up with Terraform |
 
 ## Steps
 1. **Dashboard and public demo.** The approval screen, plus recorded runs to replay. One

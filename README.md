@@ -2,6 +2,8 @@
 
 A Claude agent that works inside HubSpot: it reads freely, and every write waits for a human to approve it. Status: in development.
 
+**[Try the replay demo](https://gated-crm-agent.ericrangel776.workers.dev)**: watch recorded runs, including one with a planted instruction, and approve or reject what the agent proposes.
+
 ## Run locally
 
 ```
@@ -55,7 +57,7 @@ npm ci
 
 **Live queue.** With the stack running, `npm run dev` opens the approval queue on localhost. It shows each proposal in full, and you approve or reject it. A decision is never sent twice: if a request fails halfway, the page looks up what really happened. The name you enter goes in the audit log, but it is not a login, so do not put this screen on a network.
 
-**Replay demo.** `npm run preview:demo` builds and serves a static page that replays three recorded runs. The build is a folder of static files, `dashboard/dist/demo`. It is not published yet; check it again on whichever host serves it.
+**Replay demo.** `npm run preview:demo` builds and serves a static page that replays three recorded runs. The build is a folder of static files, `dashboard/dist/demo`. A merge to `main` publishes it at https://gated-crm-agent.ericrangel776.workers.dev; see [infra/cloudflare/README.md](infra/cloudflare/README.md).
 
 | Run | What it is |
 |---|---|

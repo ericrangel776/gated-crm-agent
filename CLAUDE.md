@@ -50,5 +50,10 @@ approval queue for a human. See docs/specs/ for designs.
   `npm ci && npm run typecheck && npm test && npm run check:demo`
 - Dashboard apps: `npm run dev` (live queue, needs the stack), `npm run dev:demo`,
   `npm run preview:demo` (the real demo build, with its CSP)
+- Hosting check (no account needed): `terraform fmt -check -recursive infra`, and in `deploy/`
+  `npm ci --ignore-scripts && npx wrangler deploy --dry-run`
+- Published site: `npm run check:live -- https://gated-crm-agent.ericrangel776.workers.dev` (in `dashboard/`)
+- Only Eric runs commands that reach Cloudflare (`terraform plan`/`apply`, `wrangler deploy`). See
+  infra/cloudflare/README.md.
 - Demo recordings come from `scripts/record_demo.py`. Never edit one by hand, and never record
   again to get a better answer.
