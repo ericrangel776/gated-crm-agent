@@ -194,7 +194,7 @@ and `validate` in `infra/cloudflare`, `infra/aws/bootstrap` and `infra/aws/demo-
 | Sign-up asks for a card | Stop and tell Eric. Do not add one. |
 | The one-Worker "Editor" token is refused | Try the next higher level for the same single Worker. If that fails too, stop and ask Eric before using any account-wide token. |
 | wrangler refuses the empty Worker, or Terraform shows changes after a deploy | Fix it once by lining up the settings in both files. If it still happens, stop and report. |
-| `http://` does not redirect | Report it. Browsers only use HTTPS for `.dev` names, so propose changing that one check and let Eric decide. |
+| `http://` does not redirect | Report it. Browsers only use HTTPS for `.dev` names, so propose changing that one check and let Eric decide. **Decided 2026-12-23:** `check:live` skips it for `.dev` names only. |
 | Tests or `check:demo` fail on `main` | `deploy` does not run. The old version stays up. |
 | Upload fails | The old version stays up. Re-run the job. |
 | `check-live` fails after the upload | The run is red but the new files are live. Roll back. |

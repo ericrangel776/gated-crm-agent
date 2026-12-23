@@ -64,6 +64,8 @@ async function checkAsset(site, asset, report) {
 }
 
 async function checkRedirect(site, report) {
+  // Browsers only use HTTPS for .dev names (HSTS preload), and workers.dev does not redirect.
+  if (site.hostname.endsWith(".dev")) return;
   const plain = new URL(site);
   plain.protocol = "http:";
   const { status, headers } = await get(plain, "manual");

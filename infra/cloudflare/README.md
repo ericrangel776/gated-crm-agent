@@ -70,5 +70,6 @@ terraform -chdir=infra/cloudflare import cloudflare_worker.demo "<account id>/<w
 The worker id at creation was `f230d3f0480b4b2fa61262fc82c8954c`.
 
 ## Known gaps
-- `http://` is served without a redirect to `https://`. Browsers only use HTTPS for `.dev` addresses.
+- `http://` is served without a redirect to `https://`. Browsers only use HTTPS for `.dev` addresses,
+  so `check:live` does not ask for a redirect there. On a custom domain it does.
 - A 404 under `/assets/` is sent with the one-year cache header, because the `_headers` rule covers it.

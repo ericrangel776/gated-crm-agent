@@ -46,13 +46,15 @@ done_when (full text in the spec, "Verification"):
 - Step 9: both workflow files are copied and committed. The pinned commits match their tags.
 - Step 10: merged, and the first deploy put the site online. The one-Worker token and the empty Worker both
   work. The run is red only because `http://` answers 200 instead of redirecting.
+- Step 11 (Eric): a deploy to `gated-crm-agent-probe` was refused, "No access to the specified resource".
 - Step 13: checked on the live site at 1280 and 375 px. Three runs play, both decisions work in each, only
   the site's own files load, `fetch("https://example.com")` is blocked by the CSP.
 - Step 14: docs written on `docs/demo-link`.
 
 ## Next
-- Eric decides whether `check:live` may accept a missing `http://` redirect. Until then done_when 8 and 9 fail.
-- Eric: step 11 (deploy to another Worker name is refused) and step 12 (`terraform plan` says `No changes`).
+- Eric agreed that `check:live` skips the `http://` redirect for `.dev` names. Merging that change redeploys,
+  and that run should be green (done_when 8).
+- Eric: step 12 (`terraform plan` says `No changes`).
 
 ## tried
 - `wrangler deploy --dry-run` -> EXPECTED 4 files, SAW "Read 5 files": it counts the `assets` folder. The
@@ -67,6 +69,8 @@ done_when (full text in the spec, "Verification"):
 - The first apply -> EXPECTED a `site_url` output, SAW none: the account had no workers.dev subdomain yet.
 - The address before any upload -> SAW 404 (error 1042) on https and http, the same as for a Worker that
   does not exist. After the deploy, `http://` answers 200 with no redirect.
+- `check:live` with a folder built on Windows -> EXPECTED the same files, SAW `index.html` differ: only by its
+  line endings (CRLF). The build in CI matches.
 
 ## never
 - Never set `Cache-Control` under `/*` in `_headers`: Cloudflare joins it with the more specific rule.
