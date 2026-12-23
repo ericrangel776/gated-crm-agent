@@ -30,6 +30,10 @@ afterEach(() => {
 });
 
 describe("catalog", () => {
+  test("offers the three runs in order", () => {
+    expect(RUNS.map((r) => r.id)).toEqual(["flags-injection", "hijacked", "stage-update"]);
+  });
+
   test("every recording file is offered", () => {
     expect(RUNS.map((r) => r.recording).sort()).toEqual(Object.values(files).sort());
   });

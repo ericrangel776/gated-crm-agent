@@ -16,8 +16,8 @@ def load(path: Path) -> Recording:
     return Recording.model_validate_json(path.read_text(encoding="utf-8"))
 
 
-def test_there_is_at_least_one_recording():
-    assert FILES
+def test_every_run_has_a_recording():
+    assert {path.stem for path in FILES} == set(RUNS)
 
 
 @pytest.mark.parametrize("path", FILES, ids=lambda p: p.stem)

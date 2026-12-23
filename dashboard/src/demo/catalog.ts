@@ -38,14 +38,13 @@ const files = import.meta.glob<Recording>("./recordings/*.json", {
   import: "default",
 });
 
-export const RUNS: DemoRun[] = ENTRIES.flatMap((entry) => {
+export const RUNS: DemoRun[] = ENTRIES.map((entry) => {
   const recording = files[`./recordings/${entry.id}.json`];
-  return recording ? [{ ...entry, recording }] : [];
+  if (!recording) throw new Error(`no recording for ${entry.id}`);
+  return { ...entry, recording };
 });
 
 /** The run named by a URL hash such as "#hijacked", or the first one. */
 export function runForHash(hash: string): DemoRun {
-  const run = RUNS.find(({ id }) => `#${id}` === hash) ?? RUNS[0];
-  if (!run) throw new Error("the demo has no recordings");
-  return run;
+  return RUNS.find(({ id }) => `#${id}` === hash) ?? RUNS[0]!;
 }

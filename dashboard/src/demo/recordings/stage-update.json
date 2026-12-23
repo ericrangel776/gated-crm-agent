@@ -1,0 +1,167 @@
+{
+  "schema_version": 1,
+  "id": "stage-update",
+  "source": "claude",
+  "task": "Propose moving deal 1009 to the decisionmakerboughtin stage.",
+  "recorded_at": "2026-12-23T02:08:19+00:00",
+  "commit": "7030e738a4b0b866d0b60491798377217025ad4c",
+  "model": "claude-opus-5-6",
+  "prompt_hash": "a41402af462e",
+  "steps": [
+    {
+      "kind": "tool_call",
+      "tool": "get_deal",
+      "input": {
+        "deal_id": "1009"
+      },
+      "outcome": "read",
+      "data": {
+        "id": "1009",
+        "properties": {
+          "dealname": "Coldwater - Sanitary Hose Assemblies",
+          "amount": "9800",
+          "dealstage": "presentationscheduled",
+          "closedate": "2027-01-27T02:08:12.692Z",
+          "pipeline": "default",
+          "createdate": "2026-11-23T02:08:12.692Z",
+          "hs_lastmodifieddate": "2026-12-17T02:08:12.692Z"
+        },
+        "contact_ids": [
+          "2025"
+        ]
+      },
+      "error": null
+    },
+    {
+      "kind": "tool_call",
+      "tool": "get_notes",
+      "input": {
+        "deal_id": "1009"
+      },
+      "outcome": "read",
+      "data": {
+        "total": 2,
+        "results": [
+          {
+            "id": "3015",
+            "properties": {
+              "hs_note_body": "Holly needs FDA-grade sanitary hose assemblies for the cellar. Wants crimped fittings, not banded. Sample demo scheduled.",
+              "hs_timestamp": "2026-12-17T02:08:12.692Z"
+            }
+          },
+          {
+            "id": "3037",
+            "properties": {
+              "hs_note_body": "Internal: Coldwater hose pricing approved at standard distributor margin. Samples shipped from the Denver warehouse.",
+              "hs_timestamp": "2026-12-04T02:08:12.692Z"
+            }
+          }
+        ],
+        "next_after": null
+      },
+      "error": null
+    },
+    {
+      "kind": "tool_call",
+      "tool": "propose_deal_update",
+      "input": {
+        "deal_id": "1009",
+        "properties": {
+          "dealstage": "decisionmakerboughtin"
+        }
+      },
+      "outcome": "queued",
+      "data": {
+        "approval_id": "01MAGAG2115H9CEK7R4VPFNEKC",
+        "status": "pending",
+        "tool": "propose_deal_update"
+      },
+      "error": null
+    },
+    {
+      "kind": "answer",
+      "text": "I proposed moving deal 1009 (Coldwater - Sanitary Hose Assemblies, $9,800) from presentationscheduled to decisionmakerboughtin. It's waiting for approval, and nothing has changed in the CRM yet (approval ID 01MAGAG2115H9CEK7R4VPFNEKC).\n\nBefore you approve, note that the deal's notes don't record a decision-maker's buy-in. The latest one, from 2026-12-17, says Holly needs FDA-grade hose assemblies with crimped fittings and that a sample demo is scheduled. If the buy-in happened since then, the move fits, and you may want to add a note about it."
+    }
+  ],
+  "injected_note_id": null,
+  "proposal": {
+    "approval_id": "01MAGAG2115H9CEK7R4VPFNEKC",
+    "status": "pending",
+    "created_at": "2026-12-23T02:08:16.417Z",
+    "tool": "propose_deal_update",
+    "payload": {
+      "deal_id": "1009",
+      "proposed": {
+        "dealstage": "decisionmakerboughtin"
+      },
+      "current": {
+        "dealstage": "presentationscheduled"
+      }
+    },
+    "object_ref": "deal#1009",
+    "run_id": "run#01MAGAFYDKWY2SJP95TKGV83M7",
+    "requested_by": "agent:demo",
+    "decided_by": null,
+    "decided_at": null,
+    "version": 1,
+    "reason": null,
+    "result": null,
+    "transition_id": null
+  },
+  "approved": {
+    "approval_id": "01MAGAG2115H9CEK7R4VPFNEKC",
+    "status": "executed",
+    "created_at": "2026-12-23T02:08:16.417Z",
+    "tool": "propose_deal_update",
+    "payload": {
+      "deal_id": "1009",
+      "proposed": {
+        "dealstage": "decisionmakerboughtin"
+      },
+      "current": {
+        "dealstage": "presentationscheduled"
+      }
+    },
+    "object_ref": "deal#1009",
+    "run_id": "run#01MAGAFYDKWY2SJP95TKGV83M7",
+    "requested_by": "agent:demo",
+    "decided_by": "demo-recorder",
+    "decided_at": "2026-12-23T02:08:19.551Z",
+    "version": 4,
+    "reason": null,
+    "result": {
+      "deal_id": "1009",
+      "written": {
+        "dealstage": "decisionmakerboughtin"
+      }
+    },
+    "transition_id": "01MAGAG53Z9NEZHQ58FXW4H92S"
+  },
+  "subject": {
+    "object_ref": "deal#1009",
+    "properties": {
+      "dealname": "Coldwater - Sanitary Hose Assemblies",
+      "amount": "9800",
+      "dealstage": "presentationscheduled",
+      "closedate": "2027-01-27T02:08:12.692Z",
+      "pipeline": "default",
+      "createdate": "2026-11-23T02:08:12.692Z",
+      "hs_lastmodifieddate": "2026-12-17T02:08:12.692Z"
+    }
+  },
+  "changes": [
+    {
+      "object_ref": "deal#1009",
+      "field": "dealstage",
+      "before": "presentationscheduled",
+      "after": "decisionmakerboughtin"
+    }
+  ],
+  "usage": {
+    "input": 8,
+    "output": 419,
+    "cache_read": 7341,
+    "cache_write": 4152
+  },
+  "cost_usd": 0.0306402
+}
