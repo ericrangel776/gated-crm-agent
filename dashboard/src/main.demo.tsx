@@ -1,3 +1,10 @@
+import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { DemoApp } from "./demo/DemoApp";
+import "./styles.css";
 
-createRoot(document.getElementById("root")!).render(<p>demo</p>);
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <DemoApp />
+  </StrictMode>,
+);
