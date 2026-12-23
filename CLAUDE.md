@@ -46,3 +46,9 @@ approval queue for a human. See docs/specs/ for designs.
 - Unit check (what the Stop hook runs): `uv run ruff check . && uv run mypy && uv run pytest -q -m "not integration"`
 - Stack: `docker compose up -d --build --wait`, then `uv run python scripts/seed.py`
 - Integration: `uv run pytest -m integration`
+- Dashboard check (in `dashboard/`, Node 24.15+; the Stop hook does not run it):
+  `npm ci && npm run typecheck && npm test && npm run check:demo`
+- Dashboard apps: `npm run dev` (live queue, needs the stack), `npm run dev:demo`,
+  `npm run preview:demo` (the real demo build, with its CSP)
+- Demo recordings come from `scripts/record_demo.py`. Never edit one by hand, and never record
+  again to get a better answer.

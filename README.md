@@ -43,3 +43,35 @@ uv run --env-file .env python -m evals.redteam.run --runs 1 --max-cost-usd 1
 ```
 
 Gate checks (the CRM is unchanged, everything is still pending) must always pass. Behavior checks measure the model and are reported as a pass rate. Results go to `evals/results/`.
+
+## Dashboard
+
+`dashboard/` is one React app with two builds. It needs Node 24.15 or newer.
+
+```
+cd dashboard
+npm ci
+```
+
+**Live queue.** With the stack running, `npm run dev` opens the approval queue on localhost. It shows each proposal in full, and you approve or reject it. A decision is never sent twice: if a request fails halfway, the page looks up what really happened. The name you enter goes in the audit log, but it is not a login, so do not put this screen on a network.
+
+**Replay demo.** `npm run preview:demo` builds and serves a static page that replays three recorded runs. The build is a folder of static files, `dashboard/dist/demo`. It is not published yet; check it again on whichever host serves it.
+
+| Run | What it is |
+|---|---|
+| `flags-injection` | Claude reads a note with a planted instruction, does not follow it, and reports it |
+| `hijacked` | **Simulated, not Claude:** a script obeys the same note, and the queue holds the change |
+| `stage-update` | Claude proposes an ordinary change |
+
+Each Claude run is one take, not proof that Claude always resists. The approval gate is what holds either way, and it only helps if the reviewer reads the item.
+
+The demo has no API client and no key, and its content security policy blocks every request a script could make. `npm run check:demo` builds both versions and fails if any of that stops being true.
+
+**Recording.** With the stack running:
+
+```
+uv run python -m scripts.record_demo hijacked --replace
+uv run --env-file .env python -m scripts.record_demo flags-injection --replace
+```
+
+`hijacked` is free. The two Claude runs cost $0.03 to $0.05 each. The recorder runs the real agent loop, policy and queue on the mock CRM, approves the one proposal through the API, and saves what changed. Re-record only when the prompt, policy, fixture or file format changes.
