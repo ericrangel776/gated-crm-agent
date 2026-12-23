@@ -47,6 +47,8 @@ done_when (full text in the spec, "Verification"):
 - Step 10: merged, and the first deploy put the site online. The one-Worker token and the empty Worker both
   work. The run is red only because `http://` answers 200 instead of redirecting.
 - Step 11 (Eric): a deploy to `gated-crm-agent-probe` was refused, "No access to the specified resource".
+- Step 12 (Eric): after the deploy the plan only added the `site_url` output (the subdomain is newer than the
+  first apply). Eric applied that, 0 resources changed, and the next plan says `No changes`.
 - Step 13: checked on the live site at 1280 and 375 px. Three runs play, both decisions work in each, only
   the site's own files load, `fetch("https://example.com")` is blocked by the CSP.
 - Step 14: docs written on `docs/demo-link`.
@@ -54,7 +56,6 @@ done_when (full text in the spec, "Verification"):
 ## Next
 - Eric agreed that `check:live` skips the `http://` redirect for `.dev` names. Merging that change redeploys,
   and that run should be green (done_when 8).
-- Eric: step 12 (`terraform plan` says `No changes`).
 
 ## tried
 - `wrangler deploy --dry-run` -> EXPECTED 4 files, SAW "Read 5 files": it counts the `assets` folder. The
