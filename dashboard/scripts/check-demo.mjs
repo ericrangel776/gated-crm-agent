@@ -45,6 +45,10 @@ const page = demo.find(({ name }) => path.basename(name) === "index.html");
 const csp = cspProblem(page?.text ?? "");
 if (csp) problems.push(`dist/demo/index.html ${csp}`);
 
+const hasHeaders = (files) => files.some(({ name }) => path.basename(name) === "_headers");
+if (!hasHeaders(demo)) problems.push("dist/demo has no _headers, so the site would lose its headers");
+if (hasHeaders(live)) problems.push("dist/live has a _headers, which belongs to the demo only");
+
 for (const { name, text } of demo) {
   for (const word of FORBIDDEN) if (text.includes(word)) problems.push(`${name} contains ${word}`);
 }
@@ -56,4 +60,4 @@ if (problems.length > 0) {
   console.error(`check:demo FAILED\n${problems.map((p) => `  ${p}`).join("\n")}`);
   process.exit(1);
 }
-console.log(`check:demo passed: ${demo.length} files, CSP present, no API client, no key`);
+console.log(`check:demo passed: ${demo.length} files, CSP and _headers present, no API client, no key`);

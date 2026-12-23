@@ -73,11 +73,25 @@ async function checkRedirect(site, report) {
   }
 }
 
+/** A page in place of a 404 would hide a missing script, and could be cached for a year. */
+async function checkUnknownPath(site, report) {
+  const name = `assets/no-such-file-${Date.now()}.js`;
+  const { status } = await get(new URL(name, site));
+  if (status !== 404) report(name, `answered ${status}, not 404`);
+}
+
+/** Cloudflare reads _headers and must not serve it. */
+async function checkHeadersFile(site, report) {
+  const { status } = await get(new URL("_headers", site));
+  if (status !== 404) report("_headers", `answered ${status}, not 404`);
+}
+
 async function checkFiles(site, folder, report) {
   const entries = await readdir(folder, { recursive: true, withFileTypes: true });
   const files = entries
     .filter((entry) => entry.isFile())
-    .map((entry) => path.relative(folder, path.join(entry.parentPath, entry.name)));
+    .map((entry) => path.relative(folder, path.join(entry.parentPath, entry.name)))
+    .filter((file) => file !== "_headers");
   if (!files.includes("index.html")) report(folder, "has no index.html, so it is not a build");
   await Promise.all(
     files.map(async (file) => {
@@ -106,6 +120,8 @@ async function check(site, folder) {
   await Promise.all([
     ...assets.map((asset) => attempt(asset, () => checkAsset(site, asset, report))),
     attempt("the http:// address", () => checkRedirect(site, report)),
+    attempt("an unknown path", () => checkUnknownPath(site, report)),
+    folder && attempt("_headers", () => checkHeadersFile(site, report)),
     folder && attempt(folder, () => checkFiles(site, folder, report)),
   ]);
   return problems;
