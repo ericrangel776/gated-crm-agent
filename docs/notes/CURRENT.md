@@ -45,7 +45,8 @@ done_when (full text in the spec, "Verification"):
 ## Next
 - **AWS is dropped for now, everything else stays (Eric, 2026-12-23).** Steps 7 to 13 of the AWS spec
   will not run. Nothing was applied. `infra/` stays as written and validated, never deployed.
-- Eric: run `/spec` for hosting the demo on Cloudflare. No Cloudflare code before that spec.
+- **The new spec is docs/specs/host-replay-demo-cloudflare.md.** It chose Workers, not Pages, and
+  overrides the proposals below. Eric reviews it, then a fresh session implements it.
 
 ### Input for the Cloudflare spec (from its docs, 2026-12-23; proposals, not decisions)
 - Static requests are free and unlimited on Pages and on Workers static assets.
