@@ -23,3 +23,7 @@ infra/**/.terraform/
 *.tfstate*
 *.tfvars
 *.tfplan
+
+# cloudflare
+.wrangler/
+.dev.vars*

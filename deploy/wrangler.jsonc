@@ -1,0 +1,13 @@
+// Uploads the demo build to the Worker that infra/cloudflare creates. There is no "main", so no code
+// runs on Cloudflare. The account id comes from CLOUDFLARE_ACCOUNT_ID.
+{
+  "name": "gated-crm-agent",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true, // must match site_enabled in infra/cloudflare
+  "preview_urls": false, // must match previews_enabled in infra/cloudflare
+  "send_metrics": false,
+  "assets": {
+    "directory": "../dashboard/dist/demo",
+    "not_found_handling": "none"
+  }
+}
