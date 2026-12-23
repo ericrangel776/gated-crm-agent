@@ -1,0 +1,33 @@
+{
+  "name": "gated-crm-agent-dashboard",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.15"
+  },
+  "scripts": {
+    "dev": "vite --mode live",
+    "dev:demo": "vite --mode demo",
+    "build:demo": "vite build --mode demo",
+    "preview:demo": "npm run build:demo && vite preview --mode demo",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check:demo": "node scripts/check-demo.mjs"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "jsdom": "^31.3.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}
