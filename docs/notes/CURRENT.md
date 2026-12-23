@@ -39,19 +39,27 @@ done_when (full text in the spec, "Verification"):
 - Step 8: live app, tried on the stack: approved a deal update (mock CRM showed 9100.50), rejected
   a note, got a 409 from a second tab (one POST, no retry), stopped the agent container and saw
   the banner, the old list and disabled buttons, then recovery.
-- Built demo with `hijacked` only: plays to the end, `fetch("https://example.com")` is blocked,
-  only its own files load.
+- Step 9: both Claude runs recorded by Eric (first takes, $0.081 in total), read and committed. The
+  tests now require all three recordings.
+- Step 10: both apps checked at desktop width and 375 px, one critique, one round of fixes. Built
+  demo with the stack down: three runs play, both decisions work, only its own files load,
+  `fetch("https://example.com")` is blocked.
+- Step 11: README, CLAUDE.md and `docs/proposed/ci.yml` done. All `done_when` lines pass: 1057
+  unit, 133 dashboard and 44 integration tests.
 
 ## Next
-- Step 9: Eric records `flags-injection` and `stage-update`. Then Claude reads both files, and
-  makes the demo tests require all three runs (the catalog skips a missing file silently).
-- Step 10: both apps at desktop width and 375 px, one critique, one round of fixes.
-- Step 11: README, CLAUDE.md, docs/proposed/ci.yml, all `done_when` lines, PR.
-- `.claude/launch.json` (untracked) starts both apps for the browser checks.
+- Eric: copy `docs/proposed/ci.yml` to `.github/workflows/ci.yml` (protected from Claude).
+- Eric: decide where to host `dashboard/dist/demo`, then check it again on that host.
+- Known gap: on a phone the first demo step starts near the bottom of the screen.
 
 ## tried
 - Two scripted calls with the default id in one run -> EXPECTED both results, SAW the second
   overwrite the first. Give each `call()` its own id when a test reads the transcript.
+
+- Integration suite on the long-used local stack -> EXPECTED 44 passed, SAW
+  `test_approved_note_lands_in_hubspot_once` fail. `/approvals` returns the oldest 100 pending items
+  and earlier suites had left more than 100, so the new item was not listed. It passes on an empty
+  queue. The live screen has the same limit: decide old items to see newer ones.
 
 ## never
 - Never record a Claude run again to get a better answer.
