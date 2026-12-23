@@ -40,12 +40,14 @@ done_when (full text in the spec, "Verification"):
 - Step 4: `check:live` against `wrangler dev` reports only the `http://` redirect. Behind a faulty proxy
   it also caught an unknown path answering 200 and a served `_headers`.
 - Step 5: `infra/cloudflare` formatted, valid, locked for Windows and Linux. Nothing reached Cloudflare.
-- Step 9, first half: `docs/proposed/deploy-demo.yml` and the `infra` job in `docs/proposed/ci.yml` are
-  written. The pinned commits match their tags. Neither has run on GitHub.
+- Steps 6 and 7 (Eric): Free plan, no card. The plan showed 1 to add, and the apply created 1 Worker.
+- Step 8 (Eric): the token secret, `CLOUDFLARE_ACCOUNT_ID` and `DEMO_URL` are set. The address is
+  https://gated-crm-agent.ericrangel776.workers.dev. The token's limits are untested until step 11.
+- Step 9: both workflow files are copied and committed. The pinned commits match their tags.
 
 ## Next
-- Eric: steps 6, 7 (Claude reads the plan before the apply) and 8, then copy the two workflow files.
-- Then: pull request, merge, and steps 10 to 14. `infra/cloudflare/README.md` belongs to step 14.
+- `ci` must pass on the pull request, then Eric merges (that publishes). Then steps 11 to 14.
+  `infra/cloudflare/README.md` belongs to step 14.
 - After the first deploy, look at the `Cache-Control` of a 404 under `/assets/` (see "tried").
 
 ## tried
@@ -56,6 +58,11 @@ done_when (full text in the spec, "Verification"):
 - A missing file under `/assets/` on `wrangler dev` -> EXPECTED a plain 404, SAW a 404 with
   `Cache-Control: max-age=31536000, immutable`, because the `_headers` rule covers it. A browser that
   gets such a 404 during a deploy could keep it for a year. Not known yet if the real site does this.
+- `terraform plan -out=site.tfplan` in PowerShell 5.1 -> EXPECTED a saved plan, SAW "Too many command line
+  arguments": it splits an unquoted `-out=` value at the dot. `"-out=site.tfplan"` works.
+- The first apply -> EXPECTED a `site_url` output, SAW none: the account had no workers.dev subdomain yet.
+- The address before any upload -> SAW 404 (error 1042) on https and http, the same as for a Worker that
+  does not exist. The `http://` redirect can only be judged after the first deploy.
 
 ## never
 - Never set `Cache-Control` under `/*` in `_headers`: Cloudflare joins it with the more specific rule.
