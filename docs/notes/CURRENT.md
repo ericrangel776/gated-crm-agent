@@ -33,9 +33,29 @@ done_when (full text in the spec, "Verification"):
 12. Browser check in step 13, with screenshots at both widths
 
 ## Progress
-- Step 1: contract written, AWS folders moved to `infra/aws/`.
+- Step 1: contract written, AWS folders moved to `infra/aws/`, both still valid.
+- Step 2: `_headers`, `publicDir` and both check scripts. `check:demo` was seen to fail with `_headers`
+  missing from the demo and with it added to live.
+- Step 3: `deploy/` with wrangler 4.177.0. `npm ci --ignore-scripts` is enough (tried on Windows only).
+- Step 4: `check:live` against `wrangler dev` reports only the `http://` redirect. Behind a faulty proxy
+  it also caught an unknown path answering 200 and a served `_headers`.
+- Step 5: `infra/cloudflare` formatted, valid, locked for Windows and Linux. Nothing reached Cloudflare.
+- Step 9, first half: `docs/proposed/deploy-demo.yml` and the `infra` job in `docs/proposed/ci.yml` are
+  written. The pinned commits match their tags. Neither has run on GitHub.
+
+## Next
+- Eric: steps 6, 7 (Claude reads the plan before the apply) and 8, then copy the two workflow files.
+- Then: pull request, merge, and steps 10 to 14. `infra/cloudflare/README.md` belongs to step 14.
+- After the first deploy, look at the `Cache-Control` of a 404 under `/assets/` (see "tried").
 
 ## tried
+- `wrangler deploy --dry-run` -> EXPECTED 4 files, SAW "Read 5 files": it counts the `assets` folder. The
+  debug log lists the 4 demo files and says `_headers` is ignored as an asset.
+- `send_metrics: false` in `wrangler.jsonc` -> EXPECTED no telemetry, SAW some events still posted in the
+  debug log. `WRANGLER_SEND_METRICS=false` stops them all, so the workflow sets it.
+- A missing file under `/assets/` on `wrangler dev` -> EXPECTED a plain 404, SAW a 404 with
+  `Cache-Control: max-age=31536000, immutable`, because the `_headers` rule covers it. A browser that
+  gets such a 404 during a deploy could keep it for a year. Not known yet if the real site does this.
 
 ## never
 - Never set `Cache-Control` under `/*` in `_headers`: Cloudflare joins it with the more specific rule.
