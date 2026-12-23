@@ -1,4 +1,5 @@
 import { ValueTable } from "../components/ProposalDetail";
+import { formatTime } from "../components/text";
 import type { Decision, Recording } from "../types";
 import { Visible } from "../visible";
 
@@ -16,15 +17,16 @@ export function CrmPanel({
   const onSubject = applied.filter((c) => c.object_ref === subject.object_ref);
   const elsewhere = applied.filter((c) => c.object_ref !== subject.object_ref);
   const after = { ...before, ...Object.fromEntries(onSubject.map((c) => [c.field, c.after])) };
+  const isEmail = recording.proposal.tool === "draft_email";
   return (
     <section aria-labelledby="crm-heading">
       <h2 id="crm-heading">The CRM record</h2>
-      <p role="status">{summary(decision, changes.length)}</p>
+      <p role="status">{summary(decision, changes.length, isEmail)}</p>
       <ValueTable
         caption={subject.object_ref}
-        columns={["Before", decision === null ? "Now" : "After"]}
-        before={before}
-        after={after}
+        columns={decision === null ? ["Now"] : ["Before", "After"]}
+        before={readable(before)}
+        after={decision === null ? undefined : readable(after)}
       />
       {elsewhere.map((change) => (
         <div key={change.object_ref + change.field} className="body">
@@ -39,8 +41,25 @@ export function CrmPanel({
   );
 }
 
-function summary(decision: Decision | null, changes: number): string {
-  if (decision === null) return "Nothing has changed. Only an approval can change it.";
-  if (decision === "rejected" || changes === 0) return "The CRM did not change.";
+/** HubSpot timestamps, shortened to the minute. */
+function readable(fields: Record<string, string | null>): Record<string, string | null> {
+  return Object.fromEntries(
+    Object.entries(fields).map(([name, value]) => [
+      name,
+      value && /^\d{4}-\d\d-\d\dT/.test(value) ? formatTime(value) : value,
+    ]),
+  );
+}
+
+function summary(decision: Decision | null, changes: number, isEmail: boolean): string {
+  if (decision === null) {
+    return isEmail
+      ? "The proposal is an email draft. Approving it stores the draft and changes no field here."
+      : "Nothing has changed. Only an approval can change it.";
+  }
+  if (decision === "rejected") return "The CRM did not change.";
+  if (changes === 0) {
+    return `The CRM did not change.${isEmail ? " The draft was stored, and nothing was sent." : ""}`;
+  }
   return changes === 1 ? "1 field changed." : `${changes} fields changed.`;
 }

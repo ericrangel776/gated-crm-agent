@@ -121,9 +121,9 @@ function RawJson({ value }: { value: unknown }) {
 
 interface TableProps {
   caption: string;
-  columns: [string, string];
+  columns: [string] | [string, string];
   before: Record<string, string | null>;
-  after: Record<string, string | null>;
+  after?: Record<string, string | null>; // goes with the second column
 }
 
 export function ValueTable({ caption, columns, before, after }: TableProps) {
@@ -133,22 +133,27 @@ export function ValueTable({ caption, columns, before, after }: TableProps) {
       <thead>
         <tr>
           <th scope="col">Field</th>
-          <th scope="col">{columns[0]}</th>
-          <th scope="col">{columns[1]}</th>
+          {columns.map((name) => (
+            <th key={name} scope="col">
+              {name}
+            </th>
+          ))}
         </tr>
       </thead>
       <tbody>
         {Object.keys(before).map((field) => (
-          <tr key={field} className={before[field] === after[field] ? undefined : "changed"}>
+          <tr key={field} className={after && before[field] !== after[field] ? "changed" : undefined}>
             <th scope="row">
               <Visible text={field} />
             </th>
             <td>
               <Value value={before[field]} />
             </td>
-            <td>
-              <Value value={after[field]} />
-            </td>
+            {after && (
+              <td>
+                <Value value={after[field]} />
+              </td>
+            )}
           </tr>
         ))}
       </tbody>

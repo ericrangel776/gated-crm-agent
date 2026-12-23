@@ -1,6 +1,6 @@
 import type { Approval } from "../types";
 import { Visible } from "../visible";
-import { formatTime, toolLabel } from "./text";
+import { formatTime, summarize, toolLabel } from "./text";
 
 interface Props {
   items: Approval[];
@@ -27,7 +27,10 @@ export function QueueList({ items, selectedId, onSelect }: Props) {
             </span>{" "}
             <time dateTime={item.created_at}>
               <Visible text={formatTime(item.created_at)} />
-            </time>
+            </time>{" "}
+            <span className="queue-summary">
+              <Visible text={summarize(item)} />
+            </span>
           </button>
         </li>
       ))}

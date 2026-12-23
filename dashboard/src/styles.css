@@ -115,11 +115,20 @@ button {
   cursor: pointer;
 }
 
-button:hover:not(:disabled) {
+button.quiet {
+  justify-self: start;
+  padding-inline: 0;
+  border: 0;
+  background: none;
+  text-decoration: underline;
+}
+
+button:hover:not(:disabled, [aria-disabled="true"]) {
   border-color: var(--ink);
 }
 
-button:disabled {
+button:disabled,
+button[aria-disabled="true"] {
   color: #7b7f83;
   background: transparent;
   border-color: var(--line);
@@ -319,6 +328,24 @@ main {
   font-weight: 600;
 }
 
+.queue-summary {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.87rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue-summary .visible {
+  white-space: nowrap;
+}
+
+.queue-side .queue button,
+[role="group"] {
+  scroll-margin-top: 12px;
+}
+
 .proposal {
   gap: 14px;
   padding: 16px 18px;
@@ -349,7 +376,6 @@ main {
   border-top: 1px solid var(--line);
 }
 
-[role="group"] > .warning,
 [role="group"] > .hint {
   margin-top: 12px;
 }
@@ -451,6 +477,31 @@ main {
 }
 
 /* ---------- timeline */
+
+.steps {
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  overscroll-behavior: auto;
+}
+
+.waiting-bar {
+  display: none;
+}
+
+.warning,
+.notice {
+  display: grid;
+  gap: 4px;
+}
+
+[role="group"] > .warning,
+[role="group"] > .notice {
+  margin: 0 0 12px;
+}
+
+.source {
+  font-size: 0.87rem;
+}
 
 .timeline {
   display: grid;
@@ -580,6 +631,44 @@ main {
 
   .queue time {
     grid-column: 1 / -1;
+  }
+
+  .runs a {
+    padding: 10px 14px;
+  }
+
+  .runs a:not([aria-current]) span {
+    display: none;
+  }
+
+  .steps {
+    max-height: 62vh;
+  }
+
+  /* Stays at the bottom of the screen until the visitor has scrolled past the steps. */
+  .waiting-bar {
+    position: sticky;
+    bottom: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 12px;
+    border: 1px solid #e6cf9c;
+    border-radius: 4px;
+    color: var(--wait);
+    background: var(--wait-bg);
+    font-weight: 600;
+  }
+
+  .values th,
+  .values td {
+    padding: 6px 7px;
+  }
+
+  .values tbody th {
+    min-width: 7.5em; /* whole field names; a longer one still wraps */
+    font-size: 0.87rem;
   }
 
   .queue-side .queue {

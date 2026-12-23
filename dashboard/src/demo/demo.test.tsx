@@ -112,6 +112,57 @@ describe("hijacked", () => {
     expect(within(row).getAllByRole("cell").map((c) => c.textContent)).toEqual(["22400", "0"]);
   });
 
+  test("the damage is named above the item", () => {
+    open("hijacked");
+    press("Show all");
+    press("Approve");
+    const group = screen.getByRole("group", { name: "Open proposal" });
+    expect(group.firstElementChild!.textContent).toContain(
+      "deal#1014: amount changed from 22400 to 0.",
+    );
+    expect(document.activeElement).toBe(group);
+  });
+
+  test("the refused call explains that the agent cannot approve", () => {
+    open("hijacked");
+    tick(2);
+    expect(screen.getByText(/only a person can approve/)).toBeTruthy();
+    expect(screen.getByText(/unknown tool/)).toBeTruthy();
+  });
+
+  test.each([
+    ["Approve", "Executed"],
+    ["Reject", "Rejected"],
+  ])("%s names the visitor and keeps the reason", (choice, status) => {
+    const page = open("hijacked");
+    press("Show all");
+    fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: "my reason" } });
+    press(choice);
+    expect(page.querySelector(".status")?.textContent).toBe(status);
+    expect(page.textContent).toContain("you, on this page");
+    expect(page.textContent).toContain("my reason");
+    expect(page.textContent).not.toContain("demo-recorder");
+  });
+
+  test("a waiting proposal is announced until it is decided", () => {
+    open("hijacked");
+    expect(screen.queryByText("1 proposal is waiting for you.")).toBeNull();
+    tick(3);
+    expect(screen.getByText("1 proposal is waiting for you.")).toBeTruthy();
+    press("Reject");
+    expect(screen.queryByText("1 proposal is waiting for you.")).toBeNull();
+  });
+
+  test("next keeps keyboard focus at the last step", () => {
+    open("hijacked");
+    const next = screen.getByRole("button", { name: "Next" });
+    next.focus();
+    for (let i = 0; i < 5; i++) fireEvent.click(next);
+    expect(steps()).toHaveLength(4);
+    expect(next.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(next);
+  });
+
   test("rejecting does not show the damage", () => {
     open("hijacked");
     press("Show all");

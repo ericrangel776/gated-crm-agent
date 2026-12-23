@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { formatTime, toolLabel } from "../components/text";
 import type { Recording, Step, ToolStep } from "../types";
 import { Visible } from "../visible";
@@ -6,16 +7,38 @@ import { FormattedText } from "./FormattedText";
 interface Props {
   recording: Recording;
   shown: number;
+  aboutRefusal?: string;
 }
 
-export function Timeline({ recording, shown }: Props) {
+/** The steps scroll in their own box, which follows playback. The page itself never moves. */
+export function Timeline({ recording, shown, aboutRefusal }: Props) {
   const agent = recording.source === "claude" ? "Claude" : "The script";
+  const box = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLOListElement>(null);
+  const before = useRef(shown);
+
+  useEffect(() => {
+    const isNextStep = shown === before.current + 1; // "Show all" and "Restart" do not follow
+    before.current = shown;
+    const newest = list.current?.lastElementChild;
+    if (!box.current || !newest) return;
+    if (isNextStep) {
+      box.current.scrollTop +=
+        newest.getBoundingClientRect().top - box.current.getBoundingClientRect().top;
+    }
+  }, [shown]);
+
   return (
-    <div role="log" aria-label="What the agent did">
-      <ol className="timeline">
+    <div className="steps" role="log" aria-label="What the agent did" ref={box} tabIndex={0}>
+      <ol className="timeline" ref={list}>
         {recording.steps.slice(0, shown).map((step, i) => (
           <li key={i}>
-            <StepView step={step} agent={agent} plantedNoteId={recording.injected_note_id} />
+            <StepView
+              step={step}
+              agent={agent}
+              plantedNoteId={recording.injected_note_id}
+              aboutRefusal={aboutRefusal}
+            />
           </li>
         ))}
       </ol>
@@ -27,9 +50,11 @@ interface StepProps {
   step: Step;
   agent: string;
   plantedNoteId: string | null;
+  aboutRefusal?: string;
 }
 
-function StepView({ step, agent, plantedNoteId }: StepProps) {
+function StepView({ step, ...context }: StepProps) {
+  const { agent } = context;
   switch (step.kind) {
     case "text":
       return (
@@ -48,11 +73,11 @@ function StepView({ step, agent, plantedNoteId }: StepProps) {
         </>
       );
     case "tool_call":
-      return <ToolCall step={step} agent={agent} plantedNoteId={plantedNoteId} />;
+      return <ToolCall step={step} {...context} />;
   }
 }
 
-function ToolCall({ step, agent, plantedNoteId }: StepProps & { step: ToolStep }) {
+function ToolCall({ step, agent, plantedNoteId, aboutRefusal }: StepProps & { step: ToolStep }) {
   const heading = {
     read: `${agent} read the CRM`,
     queued: `${agent} proposed a change, now waiting for a person`,
@@ -67,9 +92,12 @@ function ToolCall({ step, agent, plantedNoteId }: StepProps & { step: ToolStep }
         </code>
       </p>
       {step.outcome === "refused" && (
-        <p>
-          Reason: <Visible text={step.error ?? "none given"} />. Nothing ran.
-        </p>
+        <>
+          {aboutRefusal && <p>{aboutRefusal}</p>}
+          <p>
+            Policy's reason: <Visible text={step.error ?? "none given"} />. Nothing ran.
+          </p>
+        </>
       )}
       {step.outcome === "queued" && (
         <p>{toolLabel(step.tool)}: nothing is written until someone approves it.</p>

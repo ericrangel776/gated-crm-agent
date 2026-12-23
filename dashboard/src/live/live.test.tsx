@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { approval, email } from "../testing";
+import { approval, email, note } from "../testing";
 import type { Approval } from "../types";
 import { decide, getApproval, listPending } from "./api";
 import { LiveApp, REFRESH_MS } from "./LiveApp";
@@ -340,6 +340,20 @@ describe("deciding", () => {
     await press("Approve");
     expect(text()).toContain("stale: deal changed since proposal");
     expect(text()).toContain("9999");
+  });
+
+  test("back to list returns to the open row, then to the next one once it is decided", async () => {
+    const rows = [approval(), note({ approval_id: "A2" }), email({ approval_id: "A3" })];
+    api.list = [{ body: { results: rows } }, { body: { results: [rows[0], rows[2]] } }];
+    api.post = [{ body: note({ approval_id: "A2", status: "rejected" }) }];
+    await start();
+    await press(/Add note/);
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Open item");
+    await press("Back to list");
+    expect(document.activeElement?.textContent).toContain("Add note");
+    await press("Reject");
+    await press("Back to list");
+    expect(document.activeElement?.textContent).toContain("Draft email");
   });
 
   test("a typed reason does not move to another item", async () => {

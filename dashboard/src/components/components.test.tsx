@@ -22,6 +22,18 @@ describe("QueueList", () => {
     expect(onSelect).toHaveBeenCalledWith("A2");
   });
 
+  test.each<[string, Approval, string]>([
+    ["a deal update", approval(), "amount: 22400 → 0"],
+    ["an email", email(), "Dock parts"],
+    ["a note", note(), "Call Hank."],
+    ["an unknown payload", approval({ tool: "x", payload: { odd: 1 } }), "run#R1"],
+    ["a null payload", approval({ payload: null as never }), "run#R1"],
+    ["hidden characters", note({ payload: { body: "a\u202eb" } }), "aU+202Eb"],
+  ])("the row tells %s apart", (_, item, summary) => {
+    render(<QueueList items={[item]} selectedId={null} onSelect={() => {}} />);
+    expect(screen.getByRole("button").textContent).toContain(summary);
+  });
+
   test("the open item is marked for screen readers", () => {
     render(<QueueList items={[approval()]} selectedId="A1" onSelect={() => {}} />);
     expect(screen.getByRole("button").getAttribute("aria-current")).toBe("true");

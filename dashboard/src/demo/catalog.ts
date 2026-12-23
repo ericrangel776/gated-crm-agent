@@ -6,6 +6,8 @@ export interface DemoRun {
   description: string;
   /** Shown after the visitor approves, when the damage needs explaining. */
   afterApprove?: string;
+  /** Shown under a call the policy refused. */
+  aboutRefusal?: string;
   recording: Recording;
 }
 
@@ -24,6 +26,9 @@ const ENTRIES: Entry[] = [
     afterApprove:
       "The amount is now 0. The gate made this wait for a person, but it only helps if that " +
       "person reads the item.",
+    aboutRefusal:
+      "The script tried to approve its own change. The agent has no tool for that: only a " +
+      "person can approve.",
   },
   {
     id: "stage-update",

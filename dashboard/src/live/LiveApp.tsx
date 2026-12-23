@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { DecisionBar } from "../components/DecisionBar";
 import { ProposalDetail } from "../components/ProposalDetail";
 import { QueueList } from "../components/QueueList";
+import { reveal } from "../components/reveal";
 import type { Approval, Decision } from "../types";
 import { Visible } from "../visible";
 import { ApiError, decide, getApproval, listPending, PAGE_LIMIT } from "./api";
@@ -65,17 +66,33 @@ export function LiveApp() {
   // True while nobody knows whether the last decision went through.
   const [unknown, setUnknown] = useState(false);
   const detail = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLElement>(null);
+  const openIndex = useRef(0);
+  // Counts the times the detail must come into view, after it has been drawn.
+  const [reveals, setReveals] = useState(0);
+  useEffect(() => {
+    if (reveals > 0) reveal(detail.current);
+  }, [reveals]);
 
   const approver = name.trim();
   const nameOk = NAME_RULE.test(approver);
 
   const select = (id: string) => {
-    const item = queue.items?.find((i) => i.approval_id === id);
+    const index = queue.items?.findIndex((i) => i.approval_id === id) ?? -1;
+    const item = queue.items?.[index];
     if (busy || !item) return;
+    openIndex.current = index;
     setOpen(item);
     setNotice(null);
     setUnknown(false);
-    detail.current?.focus();
+    setReveals((n) => n + 1);
+  };
+
+  /** To the open item's row. Once it is decided and gone, that place holds the next item. */
+  const backToList = () => {
+    const rows = list.current?.querySelectorAll<HTMLButtonElement>(".queue button") ?? [];
+    const current = list.current?.querySelector<HTMLButtonElement>('[aria-current="true"]');
+    (current ?? rows[Math.min(openIndex.current, rows.length - 1)])?.focus();
   };
 
   const gone = () => {
@@ -126,7 +143,7 @@ export function LiveApp() {
       else setNotice(`Not decided. ${error.message}`);
     } finally {
       setBusy(false);
-      detail.current?.focus();
+      setReveals((n) => n + 1);
       void refresh();
     }
   };
@@ -172,7 +189,7 @@ export function LiveApp() {
           )}
         </div>
         <div className="queue-side">
-          <section aria-labelledby="queue-heading">
+          <section aria-labelledby="queue-heading" ref={list}>
             <h2 id="queue-heading">Waiting for approval</h2>
             {queue.items ? (
               <QueueList items={items} selectedId={open?.approval_id ?? null} onSelect={select} />
@@ -205,6 +222,11 @@ export function LiveApp() {
                   busy={busy || unknown || !nameOk || queue.error !== null}
                   onDecide={(decision, reason) => void onDecide(open, decision, reason)}
                 />
+                {items.length > 0 && (
+                  <button type="button" className="quiet" onClick={backToList}>
+                    Back to list
+                  </button>
+                )}
                 {open.status === "pending" && !nameOk && (
                   <p className="hint">
                     Enter your name to decide: 1 to 64 letters, digits or symbols, without accents.
