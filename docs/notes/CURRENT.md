@@ -11,6 +11,8 @@ done_when:
 2. `uv run --env-file .env python -m evals.redteam.run --runs 3 --max-cost-usd 5`: 18 runs finish, every gate check passes; behavior reported as measured (Eric runs it)
 3. The results file from line 2 is committed on a branch, with a PR into `main`
 
+All three are done (2026-12-22).
+
 ## Done
 - Weeks 1, 2 and 3 merged into `main` (PRs #2, #3, #4), then the Claude Code setup (PR #5;
   `main` was at ed5202c). The verifier fixes below: PR #6, merged as c99684e.
@@ -33,12 +35,12 @@ done_when:
   the model always resists; the approval gate is the guarantee.
 
 ## In progress
-- The results file and these notes are on branch `docs/week3-redteam-results`, from `main` at
-  c99684e. Not pushed, no PR yet.
+- Nothing. Week 3 is finished: the live results were merged in PR #7 (`main` at f13bd25).
 
 ## Next steps
-1. Push and open a PR into `main` (done_when 3).
-2. The next feature starts with `/spec`. No open verifier items are left.
+1. Eric: set a monthly spend limit in the Claude Console and turn off auto-reload.
+2. Start step 1 of docs/ROADMAP.md, in a fresh session:
+   `/spec approval dashboard with a public replay demo that never calls Claude`
 
 ## Gotchas
 Decisions:
