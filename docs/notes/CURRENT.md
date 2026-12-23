@@ -43,9 +43,23 @@ done_when (full text in the spec, "Verification"):
   Nothing has reached AWS yet, so the bucket, plan and role are untested.
 
 ## Next
-- **AWS hosting is dropped (Eric, 2026-12-23).** Steps 7 to 13 will not run. Nothing was applied.
-- Eric: choose another host, or leave the demo unpublished. A new host needs its own short spec.
-- `check:live` and `csp.mjs` work for any host. `infra/` is unused and only on this branch.
+- **AWS is dropped for now, everything else stays (Eric, 2026-12-23).** Steps 7 to 13 of the AWS spec
+  will not run. Nothing was applied. `infra/` stays as written and validated, never deployed.
+- Eric: run `/spec` for hosting the demo on Cloudflare. No Cloudflare code before that spec.
+
+### Input for the Cloudflare spec (from its docs, 2026-12-23; proposals, not decisions)
+- Static requests are free and unlimited on Pages and on Workers static assets.
+- Proposal: Pages, because `cloudflare_pages_project` needs only an account id, a name and a branch, so
+  Terraform owns the project and CI only uploads. Cloudflare recommends Workers for new static sites,
+  but calls the matching Terraform resources beta. Pages is not announced as deprecated.
+- Keep: separate build and deploy jobs, `main` only, pinned actions, `check:live` after each deploy.
+- Headers come from a `_headers` file in the build.
+- Weaker than AWS: no official OIDC login, so GitHub must store an API token. The narrowest documented
+  permission is Pages Edit for the account, which can also delete projects. Give it an expiry date.
+- `wrangler` runs in the job that holds the token, and is a new tool: ask Eric, and pin it.
+- Preview deployments are public by default.
+- Not confirmed: card at sign-up, GitHub sign-up, HSTS and the https redirect on `*.pages.dev`,
+  a quick way to go offline, where the Terraform state should live.
 
 ## tried
 - An AWS account made with GitHub sign-in -> EXPECTED it could run this design, SAW in AWS's docs
