@@ -36,8 +36,19 @@ done_when (full text in the spec, "Verification"):
 - Steps 1 and 2 (Eric): Terraform 1.17.3 and the AWS CLI are installed. Account, MFA and
   `aws login` not confirmed yet.
 - Step 3: contract and `.gitignore` done.
+- Step 4: `csp.mjs` and `check-live.mjs`. `check:demo` passes. `check:live` fails against the preview
+  (no headers, no redirect), passes on a simulated CloudFront, and caught 7 planted faults there.
+- Step 5: `infra/bootstrap` written and valid. Not applied.
+- Step 6: `infra/demo-site` written, formatted, valid, providers locked for Windows and Linux.
+  Nothing has reached AWS yet, so the bucket, plan and role are untested.
+
+## Next
+- Eric: steps 1 and 2, then apply `infra/bootstrap` (step 5), then plan `infra/demo-site` (step 7).
+- Claude: read the plan output before Eric applies it. Workflows (step 8) come after `ACTIVE`.
 
 ## tried
+- `terraform providers schema` in `infra/demo-site` -> EXPECTED a schema, SAW "Backend initialization
+  required". It needs the real backend; `validate` does not.
 
 ## never
 - Never add a fallback to pay-as-you-go.
