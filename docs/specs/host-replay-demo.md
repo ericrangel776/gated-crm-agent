@@ -1,5 +1,8 @@
 # Spec: host the replay demo on S3 and CloudFront
 
+**Status: dropped on 2026-12-23, after step 6. Nothing was created in AWS.** Eric's account is the
+newer project type (GitHub sign-in), and he does not want a second one. See docs/notes/CURRENT.md.
+
 Finishes step 1 of docs/ROADMAP.md. Builds on docs/specs/approval-dashboard-and-replay-demo.md.
 Branch `feat/host-replay-demo` from `main`.
 

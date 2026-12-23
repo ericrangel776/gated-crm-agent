@@ -43,10 +43,16 @@ done_when (full text in the spec, "Verification"):
   Nothing has reached AWS yet, so the bucket, plan and role are untested.
 
 ## Next
-- Eric: steps 1 and 2, then apply `infra/bootstrap` (step 5), then plan `infra/demo-site` (step 7).
-- Claude: read the plan output before Eric applies it. Workflows (step 8) come after `ACTIVE`.
+- **AWS hosting is dropped (Eric, 2026-12-23).** Steps 7 to 13 will not run. Nothing was applied.
+- Eric: choose another host, or leave the demo unpublished. A new host needs its own short spec.
+- `check:live` and `csp.mjs` work for any host. `infra/` is unused and only on this branch.
 
 ## tried
+- An AWS account made with GitHub sign-in -> EXPECTED it could run this design, SAW in AWS's docs
+  (not tested) that Free Tier accounts cannot use the $0 CloudFront plan, that the Paid plan's
+  policy leaves out `pricingplanmanager`, and that WAF with CloudFront is not available there.
+  "Advanced features" may lift this, but the upgrade and the activation are both permanent.
+  https://docs.aws.amazon.com/accounts/latest/reference/scps-and-rcps-for-projects.md
 - `terraform providers schema` in `infra/demo-site` -> EXPECTED a schema, SAW "Backend initialization
   required". It needs the real backend; `validate` does not.
 
