@@ -29,8 +29,25 @@ done_when (full text in the spec, "Verification"):
 9. Screenshots of both apps at desktop width and 375 px, after the critique round
 
 ## Progress
-- Step 1: branch and contract done.
+- Step 1: branch and contract done. Node is 26.15.1 here (the spec says 24 LTS; it needs >=24.15,
+  and vite, vitest and jsdom all accept 26). CI should use 24.
 - Step 2: `scripts/demo_recording.py` and `scripts/record_demo.py`, 66 unit tests pass.
+- Step 3: `hijacked.json` recorded with no API key set; amount 22400 to 0, mock reset after.
+- Steps 4 to 6: scaffold, shared components, replay reducer and demo app.
+- Step 7: `check:demo` passes, and was seen to fail with `live/api.ts` imported in the demo entry,
+  without the CSP, and without the live marker.
+- Step 8: live app, tried on the stack: approved a deal update (mock CRM showed 9100.50), rejected
+  a note, got a 409 from a second tab (one POST, no retry), stopped the agent container and saw
+  the banner, the old list and disabled buttons, then recovery.
+- Built demo with `hijacked` only: plays to the end, `fetch("https://example.com")` is blocked,
+  only its own files load.
+
+## Next
+- Step 9: Eric records `flags-injection` and `stage-update`. Then Claude reads both files, and
+  makes the demo tests require all three runs (the catalog skips a missing file silently).
+- Step 10: both apps at desktop width and 375 px, one critique, one round of fixes.
+- Step 11: README, CLAUDE.md, docs/proposed/ci.yml, all `done_when` lines, PR.
+- `.claude/launch.json` (untracked) starts both apps for the browser checks.
 
 ## tried
 - Two scripted calls with the default id in one run -> EXPECTED both results, SAW the second

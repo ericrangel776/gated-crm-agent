@@ -79,8 +79,12 @@ async function json(response: Response): Promise<unknown> {
 async function success(response: Response): Promise<unknown> {
   const body = await json(response);
   if (response.ok) return body;
-  const detail = isObject(body) && typeof body.detail === "string" ? body.detail : "no details";
-  throw new ApiError(response.status, `HTTP ${response.status}: ${detail}`);
+  if (isObject(body) && typeof body.detail === "string") {
+    throw new ApiError(response.status, `HTTP ${response.status}: ${body.detail}.`);
+  }
+  // The dev server answers like this when nothing listens on port 8080.
+  const hint = response.status >= 500 ? " Is the Docker stack running?" : "";
+  throw new ApiError(response.status, `HTTP ${response.status}.${hint}`);
 }
 
 function approvalFrom(response: Response, body: unknown): Approval {

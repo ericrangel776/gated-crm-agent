@@ -47,7 +47,7 @@ function Payload({ approval }: { approval: Approval }) {
   return knownPayload(approval) ?? <RawJson value={approval.payload} />;
 }
 
-function knownPayload({ tool, payload, object_ref }: Approval): ReactNode | null {
+function knownPayload({ tool, payload, object_ref, status }: Approval): ReactNode | null {
   if (!isFields(payload)) return null;
   switch (tool) {
     case "propose_deal_update": {
@@ -59,7 +59,7 @@ function knownPayload({ tool, payload, object_ref }: Approval): ReactNode | null
       return (
         <ValueTable
           caption="Proposed change"
-          columns={["Current value", "Proposed value"]}
+          columns={[status === "pending" ? "Current value" : "Value when proposed", "Proposed value"]}
           before={current}
           after={proposed}
         />

@@ -165,6 +165,12 @@ describe("queue", () => {
     expect(button("Approve").disabled).toBe(false);
   });
 
+  test("an error without a reason points at the stack", async () => {
+    api.list = [{ status: 502 }];
+    await start();
+    expect(text()).toContain("HTTP 502. Is the Docker stack running?");
+  });
+
   test("API down from the start does not claim the queue is empty", async () => {
     api.list = [new TypeError("Failed to fetch")];
     await start();
