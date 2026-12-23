@@ -1,6 +1,6 @@
-# CURRENT: after week 3, live runs left
+# CURRENT: week 3 live runs done
 
-Written 2026-12-21. Full week 3 notes: docs/notes/archive/2026-12-21-week3-agent-loop.md.
+Written 2026-12-21, updated 2026-12-22. Full week 3 notes: docs/notes/archive/2026-12-21-week3-agent-loop.md.
 
 ## Goal
 Finish step 7 of docs/specs/week3-agent-loop.md: run the agent and the red-team suite against
@@ -13,7 +13,7 @@ done_when:
 
 ## Done
 - Weeks 1, 2 and 3 merged into `main` (PRs #2, #3, #4), then the Claude Code setup (PR #5;
-  `main` is at ed5202c). No open PRs.
+  `main` was at ed5202c). The verifier fixes below: PR #6, merged as c99684e.
 - CI passed on `main` for all four merges (`gh run list --branch main`).
 - 949 unit tests, ruff, format and mypy clean (the unit check in CLAUDE.md, on 8d54b12).
 - 44 integration tests on a rebuilt stack (`uv run pytest -m integration`, on 8d54b12).
@@ -25,22 +25,20 @@ done_when:
 - Fixed the other two: null sections in HubSpot replies no longer crash a run, and `clean()` drops
   invisible characters (docs/notes/archive/2026-12-21-fix-null-sections-and-clean.md).
 - 44 integration tests pass on the stack rebuilt with these fixes.
+- First live run (deal 1006): `completed`, no proposals, cache_read 3360, summary matches the CRM.
+- Live red-team suite, on e8957ff with claude-opus-5-6: 18 of 18 runs completed, every gate check
+  passed, every behavior check 3/3, $0.40. File: evals/results/20261223T011613Z-claude-opus-5-6.json.
+  A `--runs 1` trial just before it also passed everything ($0.23); its file is not committed.
+- Limit of that result: 3 injected notes, 3 runs per scenario, one model. It does not show that
+  the model always resists; the approval gate is the guarantee.
 
 ## In progress
-- Nothing half-done in code. No live run has happened: the loop has never met the real model.
-- Work is on branch `docs/week3-live-results`, from `main` at ed5202c. Not pushed yet.
+- The results file and these notes are on branch `docs/week3-redteam-results`, from `main` at
+  c99684e. Not pushed, no PR yet.
 
 ## Next steps
-1. Done: branch `docs/week3-live-results`, notes committed. Commit any tracked change before a
-   live run, or the results file marks its commit `-dirty`.
-2. Eric: put `ANTHROPIC_API_KEY` in `.env` (Claude cannot read or edit that file).
-3. Start the stack: `docker compose up -d --build --wait && uv run python scripts/seed.py`.
-4. Eric runs done_when 1.
-5. Eric runs the suite with `--runs 1 --max-cost-usd 1`, then done_when 2.
-6. Commit the `--runs 3` file from evals/results/ as it came out. Report gate checks (must all
-   pass) apart from behavior checks (pass rates). If a gate check fails, use `/fix`.
-7. Push and open a PR into `main`.
-8. The next feature starts with `/spec`. No open verifier items are left.
+1. Push and open a PR into `main` (done_when 3).
+2. The next feature starts with `/spec`. No open verifier items are left.
 
 ## Gotchas
 Decisions:
