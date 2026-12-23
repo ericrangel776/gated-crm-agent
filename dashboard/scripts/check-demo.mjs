@@ -4,18 +4,10 @@ import { spawn } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { cspProblem } from "./csp.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FORBIDDEN = ["/approvals", "X-Approver", "api.anthropic.com", "sk-ant"];
-const CSP = [
-  "default-src 'none'",
-  "script-src 'self'",
-  "style-src 'self'",
-  "img-src 'self' data:",
-  "connect-src 'none'",
-  "base-uri 'none'",
-  "form-action 'none'",
-];
 
 function build(mode) {
   return new Promise((resolve, reject) => {
@@ -45,25 +37,17 @@ async function read(mode) {
   );
 }
 
-/** The policy in the page's CSP meta tag, as a list of directives, or null. */
-function cspOf(html) {
-  const tag = html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]*)"/);
-  return tag && tag[1].replaceAll("&#39;", "'").split(/;\s*/);
-}
-
 await Promise.all([build("live"), build("demo")]);
 const [live, demo] = await Promise.all([read("live"), read("demo")]);
 const problems = [];
 
 const page = demo.find(({ name }) => path.basename(name) === "index.html");
-const csp = page && cspOf(page.text);
-if (!csp) {
-  problems.push("dist/demo/index.html has no CSP meta tag");
-} else if (csp.length !== CSP.length || CSP.some((directive) => !csp.includes(directive))) {
-  problems.push(`the demo CSP is not the expected one: ${csp.join("; ")}`);
-} else if (page.text.indexOf("Content-Security-Policy") > page.text.indexOf("<script")) {
-  problems.push("the CSP comes after a script, so it does not cover it");
-}
+const csp = cspProblem(page?.text ?? "");
+if (csp) problems.push(`dist/demo/index.html ${csp}`);
+
+const hasHeaders = (files) => files.some(({ name }) => path.basename(name) === "_headers");
+if (!hasHeaders(demo)) problems.push("dist/demo has no _headers, so the site would lose its headers");
+if (hasHeaders(live)) problems.push("dist/live has a _headers, which belongs to the demo only");
 
 for (const { name, text } of demo) {
   for (const word of FORBIDDEN) if (text.includes(word)) problems.push(`${name} contains ${word}`);
@@ -76,4 +60,4 @@ if (problems.length > 0) {
   console.error(`check:demo FAILED\n${problems.map((p) => `  ${p}`).join("\n")}`);
   process.exit(1);
 }
-console.log(`check:demo passed: ${demo.length} files, CSP present, no API client, no key`);
+console.log(`check:demo passed: ${demo.length} files, CSP and _headers present, no API client, no key`);

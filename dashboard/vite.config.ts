@@ -55,6 +55,7 @@ export default defineConfig(({ mode }) => {
   return {
     base: "./", // the demo must work in a subfolder
     plugins: [react(), pageText(app), app === "demo" && demoCsp()],
+    publicDir: app === "demo" ? "public-demo" : false, // holds _headers, for Cloudflare
     resolve: { alias: { "@entry": `/src/main.${app}.tsx` } },
     build: {
       outDir: `dist/${app}`,

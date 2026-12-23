@@ -1,0 +1,73 @@
+# Proposed. Copy to .github/workflows/deploy-demo.yml to install.
+# Publishes the replay demo to Cloudflare. An empty DEMO_URL variable turns deploys off.
+name: deploy-demo
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - dashboard/**
+      - deploy/**
+      - .github/workflows/deploy-demo.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-demo
+  cancel-in-progress: false
+
+jobs:
+  # Runs the npm packages of the dashboard, so it never sees the Cloudflare token.
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run check:demo
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: demo
+          path: dashboard/dist/demo
+          if-no-files-found: error
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main' && vars.DEMO_URL != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+        working-directory: deploy
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: demo
+          path: dashboard/dist/demo
+      # The only step that gets the token.
+      - run: npx wrangler deploy
+        working-directory: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"  # send_metrics in wrangler.jsonc does not stop all of it
+      - run: node dashboard/scripts/check-live.mjs "$DEMO_URL" dashboard/dist/demo
+        env:
+          DEMO_URL: ${{ vars.DEMO_URL }}

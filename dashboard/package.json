@@ -13,7 +13,8 @@
     "preview:demo": "npm run build:demo && vite preview --mode demo",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "check:demo": "node scripts/check-demo.mjs"
+    "check:demo": "node scripts/check-demo.mjs",
+    "check:live": "node scripts/check-live.mjs"
   },
   "dependencies": {
     "react": "^19.3.1",
