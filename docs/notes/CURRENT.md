@@ -22,7 +22,7 @@ done_when (full text in the spec, "Verification"):
 3. With `npm run preview:demo` running: `cd video && npm ci && npm run record` exits 0
 4. Every number in the README matches a count from the new results file
 5. Every relative link in `README.md` and `docs/USAGE.md` works, and no old command or warning is lost
-6. The Windows username search from the spec lists only the spec
+6. A `git grep` for the Windows username prints nothing (stricter than the first draft of the spec)
 7. `git ls-files video` lists only `package.json`, `package-lock.json` and `record.mjs`
 8. gitleaks over all history exits 0, or every finding is explained in `docs/GO_PUBLIC.md`
 9. Screenshots of the README on GitHub in light and dark, with the diagram and the video player

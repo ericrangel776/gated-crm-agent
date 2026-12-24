@@ -94,7 +94,7 @@ HubSpot exactly once via a writer that can only create notes and patch deals.
 - Open low items: L2 subject allows U+2028/U+2029 (revisit when anything renders or
   sends drafts); L3 non-string dict keys echoed in errors; propose_note doesn't check
   the deal/contact exists; get_notes keeps 100 highest ids when >100 notes (HubSpot IN limit).
-- Docker Desktop is per-user: `export PATH="$PATH:/c/Users/crisi/AppData/Local/Programs/DockerDesktop/resources/bin"`.
+- Docker Desktop is per-user: `export PATH="$PATH:/c/Users/<you>/AppData/Local/Programs/DockerDesktop/resources/bin"`.
 - Don't put an env filename in a bash heredoc; the shell guard blocks it. Use Write.
 - Store returns integral numbers as int, others as float; NaN/inf -> StoreError.
 

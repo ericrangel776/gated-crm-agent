@@ -53,7 +53,7 @@ public, but stays private.
 | `docs/USAGE.md` | New. Receives the reference sections. |
 | `docs/GO_PUBLIC.md` | New. Checklist for Eric. |
 | `LICENSE` | New. MIT, `Copyright (c) 2026 Eric Rangel`. |
-| `docs/notes/archive/*.md` (5 files) | `/c/Users/crisi/` becomes `/c/Users/<you>/`. Nothing else changes. |
+| `docs/notes/archive/*.md` (5 files) | The Windows username in `/c/Users/<name>/` becomes `/c/Users/<you>/`. Nothing else changes. |
 | `docs/ROADMAP.md` | Mark steps 1 and 4 done, say 2 and 3 are open, add the new measured cost. |
 | `CLAUDE.md` | Add the `video/` command and point to `docs/USAGE.md`. |
 
@@ -205,7 +205,7 @@ Results of the preparation, then what only Eric does:
    file. Every number in the README matches its output.
 5. A throwaway script checks that every relative link in `README.md` and `docs/USAGE.md` points to a real
    file, and that every command and warning in the old README is in one of the two.
-6. `git grep -n "Users/crisi"` lists only this spec.
+6. A `git grep` for the Windows username prints nothing.
 7. `git ls-files video` lists only `package.json`, `package-lock.json` and `record.mjs`.
 8. The gitleaks run exits 0, or every finding is explained in `docs/GO_PUBLIC.md`.
 9. Screenshots of the README on GitHub in light and dark theme, with the diagram drawn and the video
