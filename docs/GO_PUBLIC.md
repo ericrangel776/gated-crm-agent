@@ -1,6 +1,6 @@
 # Going public: checklist
 
-Prepared 2026-12-23, scanned again the same day. The repo is still private. Only Eric switches it to public.
+Prepared 2026-12-23, scanned again the same day. The repo has been public since 2026-12-23.
 
 ## What was checked
 - **Secret scan:** gitleaks v8.30.1 over every commit on all branches, up to `09191e8`. One finding, a fake:
@@ -24,18 +24,20 @@ Prepared 2026-12-23, scanned again the same day. The repo is still private. Only
   ```
   docker run --rm --network none -v "<full path to the repo>/.git:/scan/.git:ro" -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=* ghcr.io/gitleaks/gitleaks:v8.30.1 git /scan --log-opts="--all" --redact -v
   ```
-- [ ] Decide about the Gmail address: most commits carry it as author. Either accept that, or rewrite
+- [x] (Accepted.) Decide about the Gmail address: most commits carry it as author. Either accept that, or rewrite
       history, which needs a force-push and breaks every commit link in results files and notes. GitHub also
       keeps the old commits of merged pull requests, so a rewrite alone would not remove it. For future
       commits, GitHub's noreply address avoids it.
-- [ ] Old commits still contain the Windows username. Same choice.
-- [ ] Decide about the Cloudflare account ID in the deploy logs. It grants no access without a token. To
+- [x] (Accepted.) Old commits still contain the Windows username. Same choice.
+- [x] (Accepted.) Decide about the Cloudflare account ID in the deploy logs. It grants no access without a token. To
       hide it, delete those runs' logs and store the ID as a secret, which GitHub masks, not as a variable.
 - [x] Skim pull request texts and Actions logs: they become public too.
 
 ## Switching, and after
-- [ ] Switch visibility. Then open the README signed out: if the video does not play, upload it again
+- [x] Switch visibility. Then open the README signed out: if the video does not play, upload it again
       (GitHub does not document what happens to files uploaded while the repo was private).
-- [ ] Turn on secret scanning, push protection and a rule that protects `main`.
+- [x] Turn on secret scanning, push protection and a rule that protects `main`: a pull request with the four
+      CI jobs passing, and no force-push or deletion. CI on a pull request from anyone outside the repo
+      waits for Eric's approval.
 - [x] Set the repo's website to the demo address, and add topics.
-- [ ] Follow-up: a source link on the demo page.
+- [x] Follow-up: a source link on the demo page.
