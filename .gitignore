@@ -27,3 +27,6 @@ infra/**/.terraform/
 # cloudflare
 .wrangler/
 .dev.vars*
+
+# recorded video
+video/out/
