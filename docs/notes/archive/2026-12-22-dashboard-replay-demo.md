@@ -68,7 +68,7 @@ done_when (full text in the spec, "Verification"):
 - Never commit `.claude/traces/`.
 
 ## Environment
-- Docker CLI: `export PATH="$PATH:/c/Users/crisi/AppData/Local/Programs/DockerDesktop/resources/bin"`.
+- Docker CLI: `export PATH="$PATH:/c/Users/<you>/AppData/Local/Programs/DockerDesktop/resources/bin"`.
 - The `agent` container picks up code only after `docker compose up -d --build`.
 - anthropic 2.x is built on `httpx2`; agent/hubspot.py uses `httpx`. In tests use tests/mock_http.py.
 - Don't put an env filename in a bash heredoc; the shell guard blocks it.

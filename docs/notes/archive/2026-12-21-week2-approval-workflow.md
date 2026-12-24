@@ -94,7 +94,7 @@ Open items (decisions, not bugs yet):
   errors; propose_note doesn't check the target exists; get_notes keeps 100 highest ids.
 
 Environment and tooling:
-- Docker Desktop is per-user: `export PATH="$PATH:/c/Users/crisi/AppData/Local/Programs/DockerDesktop/resources/bin"`.
+- Docker Desktop is per-user: `export PATH="$PATH:/c/Users/<you>/AppData/Local/Programs/DockerDesktop/resources/bin"`.
 - Code changes reach the compose `agent` container only after `docker compose up -d --build`.
 - Integration can run as two parallel processes: test_store_dynamo.py alone, and the rest
   together (they share the mock). Give each its own COVERAGE_FILE.

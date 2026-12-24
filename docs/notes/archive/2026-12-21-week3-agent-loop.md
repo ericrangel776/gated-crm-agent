@@ -72,7 +72,7 @@ tried:
 - `x-api-key` in the sender test -> SAW `Authorization: Bearer`: SDK 2.x sends the key that way.
 
 Environment:
-- Docker: `export PATH="$PATH:/c/Users/crisi/AppData/Local/Programs/DockerDesktop/resources/bin"`.
+- Docker: `export PATH="$PATH:/c/Users/<you>/AppData/Local/Programs/DockerDesktop/resources/bin"`.
 - `agent` container picks up code only after `docker compose up -d --build`.
 - anthropic 2.x is built on `httpx2`, not `httpx`: mock its transport with `httpx2.MockTransport`.
 - `import anthropic` loads about 4,000 modules (~13 s here), so keep the test files that need it

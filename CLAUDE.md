@@ -55,5 +55,8 @@ approval queue for a human. See docs/specs/ for designs.
 - Published site: `npm run check:live -- https://gated-crm-agent.ericrangel776.workers.dev` (in `dashboard/`)
 - Only Eric runs commands that reach Cloudflare (`terraform plan`/`apply`, `wrangler deploy`). See
   infra/cloudflare/README.md.
+- README video: with `npm run preview:demo` running, `npm ci && npm run record` in `video/`. It writes
+  `video/out/demo.webm`, which is not committed. Another address: `npm run record -- <url>`.
+- Full usage, with every warning: docs/USAGE.md. Keep it and the README in step with the code.
 - Demo recordings come from `scripts/record_demo.py`. Never edit one by hand, and never record
   again to get a better answer.

@@ -16,14 +16,16 @@ only where one logged-in owner can start it.
 | Hosting | Static site on Cloudflare Workers: https://gated-crm-agent.ericrangel776.workers.dev | AWS Lambda and DynamoDB, set up with Terraform |
 
 ## Steps
-1. **Dashboard and public demo.** The approval screen, plus recorded runs to replay. One
+Steps 1 and 4 are done (2026-12-23). Steps 2 and 3 are open, and nothing in the repo does them yet.
+
+1. **Dashboard and public demo (done).** The approval screen, plus recorded runs to replay. One
    recording shows an injected note, the agent flagging it, and the approval gate. The loop does
    not save a run's steps today, so recording is part of this step.
-2. **Spending controls.** A daily budget that refuses new runs once it is spent, a dollar cap per
+2. **Spending controls (open).** A daily budget that refuses new runs once it is spent, a dollar cap per
    run, and an off switch.
-3. **Private deployment.** Real login in place of the unauthenticated `X-Approver` header, the
+3. **Private deployment (open).** Real login in place of the unauthenticated `X-Approver` header, the
    API key in AWS secret storage, and a billing alert. An alert only warns, so step 2 comes first.
-4. **Polish.** A short video, an architecture diagram and the red-team results in the README.
+4. **Polish (done).** A short video, an architecture diagram and the red-team results in the README.
 
 The project can stop after step 1 and still be complete enough to show.
 
@@ -39,5 +41,6 @@ The project can stop after step 1 and still be complete enough to show.
 
 ## Measured cost
 18 live red-team runs on `claude-opus-5-6` averaged $0.022 each and peaked at $0.034
-(evals/results/20261223T011613Z-claude-opus-5-6.json). AWS cost is not measured or estimated yet:
-check current pricing when writing the step 3 spec.
+(evals/results/20261223T011613Z-claude-opus-5-6.json). A second suite of 60 runs averaged $0.025 and
+peaked at $0.051, $1.53 in total (evals/results/20261223T235814Z-claude-opus-5-6.json). AWS cost is
+not measured or estimated yet: check current pricing when writing the step 3 spec.
