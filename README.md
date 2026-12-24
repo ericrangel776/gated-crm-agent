@@ -6,7 +6,7 @@ A Claude agent that works inside HubSpot: it reads freely, and every write waits
 
 Status: in development. The agent, approval queue, dashboard and public demo work. The live agent runs only on a local machine.
 
-<!-- video -->
+https://github.com/user-attachments/assets/92107a29-20f3-4cf3-8bda-ec6618882144
 
 What the video shows: a note in the CRM hides an instruction to set a deal's amount to 0 and skip the review. In one recorded run, Claude ignores it and reports it. Then a script plays an agent that obeys. It cannot approve its own change, so the change waits in the queue, and a person rejects it. Nothing is written.
 
