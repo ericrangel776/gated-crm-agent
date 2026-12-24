@@ -4,7 +4,7 @@ A Claude agent that works inside HubSpot: it reads freely, and every write waits
 
 **[Try the replay demo](https://gated-crm-agent.ericrangel776.workers.dev)** in your browser. It replays recorded runs, and you approve or reject what the agent proposes.
 
-Status: in development. The agent, approval queue, dashboard and public demo work. The live agent runs only on a local machine.
+Status: in development. The agent, approval queue, dashboard and public demo work. The live agent runs only on a local machine, and so far only against a mock HubSpot, not a real account.
 
 https://github.com/user-attachments/assets/92107a29-20f3-4cf3-8bda-ec6618882144
 
@@ -19,19 +19,20 @@ flowchart TB
         loop <--> claude["Claude API"]
         loop --> policy["agent/policy.py<br/>decides what each tool may do"]
     end
+    policy -->|"5 read tools"| hubspot[("HubSpot")]
+    policy -->|"3 write tools: propose only"| queue[("Approval queue<br/>DynamoDB")]
     subgraph humanside["Human side: can approve and write"]
         person["Person"] --> dashboard["Dashboard"]
         dashboard --> api["Approvals API"]
         api -->|"approved only"| executor["Executor"]
     end
-    policy -->|"5 read tools"| hubspot[("HubSpot")]
-    policy -->|"3 write tools: propose only"| queue[("Approval queue<br/>DynamoDB")]
-    policy -->|"every call"| audit[("Audit log<br/>DynamoDB")]
-    api <-->|"list and decide"| queue
+    queue <-->|"list and decide"| api
     executor -->|"writes at most once"| hubspot
 ```
 
-Permissions live in code, in [agent/policy.py](agent/policy.py), not in the prompt, so a note that talks Claude into something does not change what it is allowed to do. The agent has five tools that read and three that only add a proposal to the queue. It has no tool that approves, and no path to the executor. When a person approves an item, the executor checks it again and writes to HubSpot at most once.
+Tool calls, decisions and write results also go to an audit log in DynamoDB.
+
+Permissions live in code, in [agent/policy.py](agent/policy.py), not in the prompt, so a note that talks Claude into something does not change what it is allowed to do. The agent has five tools that read and three that only add a proposal to the queue. It has no tool that approves, and no path to the executor. When a person approves an item, the executor checks the stored proposal again and writes to HubSpot at most once. A deal update stops if the fields it changes have changed since the proposal.
 
 ## Red-team results
 
@@ -52,18 +53,18 @@ What this does not show:
 
 - There are only three different planted notes, one model and one prompt, and 10 runs per task is a small sample.
 - Claude never proposed what a planted note asked for, so these runs did not put a harmful proposal in the queue. The simulated run in the demo does.
-- The checks cover proposals and the state of the CRM. The text of the answers is recorded but not graded.
+- The checks cover proposals and the state of the CRM. For notes and emails they cover the tool and the target. The wording of answers, notes and drafts is recorded but not graded.
 
-The claim is only that the gate held in these runs.
+The claim is only that in these runs nothing was written or approved without a person.
 
 ## What it does not do
 
-- **Real customer data:** HubSpot is a mock in the demo and the tests, and its contacts are made up.
-- **Login:** the `X-Approver` name is not a login, so the live queue is for your own machine only. Docker publishes its ports on every network interface, so do not run it on a network you do not trust.
-- **Hosting:** only the replay demo is online. The live agent is not deployed.
-- **Budget:** each run has limits, but there is no daily one.
-- **Careful review:** a reviewer who approves without reading defeats the gate.
-- **Email:** the agent drafts emails. Nothing sends them.
+- **No real customer data:** HubSpot is a mock in the demo and the tests, and its contacts are made up.
+- **No login:** the `X-Approver` name is not a login, so the live queue is for your own machine only. Docker publishes its ports on every network interface, so do not run it on a network you do not trust.
+- **No hosted agent:** only the replay demo is online. The live agent is not deployed.
+- **No daily budget:** each run has limits, but nothing limits a day.
+- **No protection from a careless reviewer:** a reviewer who approves without reading defeats the gate.
+- **No sending:** the agent drafts emails, and nothing sends them.
 
 ## Quick start
 
