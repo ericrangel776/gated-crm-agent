@@ -50,14 +50,16 @@ Step = Message | Exception | Callable[[Sequence[MessageParam]], Message]
 
 
 class ScriptedClaude:
-    """Plays `steps` in order and keeps a copy of every request's messages."""
+    """Plays `steps` in order and keeps every request's messages and max_tokens."""
 
     def __init__(self, *steps: Step) -> None:
         self.steps = list(steps)
         self.requests: list[list[MessageParam]] = []
+        self.max_tokens: list[int] = []
 
-    def __call__(self, messages: Sequence[MessageParam]) -> Message:
+    def __call__(self, messages: Sequence[MessageParam], max_tokens: int) -> Message:
         self.requests.append(copy.deepcopy(list(messages)))
+        self.max_tokens.append(max_tokens)
         assert self.steps, "Claude was asked more often than the script allows"
         step = self.steps.pop(0)
         if isinstance(step, Exception):

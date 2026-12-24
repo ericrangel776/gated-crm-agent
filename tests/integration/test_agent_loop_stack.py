@@ -15,6 +15,7 @@ from agent.config import load_settings
 from agent.hubspot import HubSpotClient
 from agent.loop import AgentLoop
 from agent.policy import Policy
+from agent.spending import Unmetered
 from agent.store import Store
 from tests.fake_claude import ScriptedClaude, call, reply, text, tool_results
 
@@ -46,9 +47,9 @@ def test_proposed_note_lands_in_hubspot_only_after_a_human_approves(crm: HubSpot
         reply("end_turn", text("Proposed one note.")),
     )
 
-    result = AgentLoop(Policy(crm, store), store, claude, model="scripted").run(
-        "Read the notes on deal 1006 and propose a follow-up", "agent:integration"
-    )
+    result = AgentLoop(
+        Policy(crm, store), store, claude, model="scripted", spending=Unmetered()
+    ).run("Read the notes on deal 1006 and propose a follow-up", "agent:integration")
 
     assert result.status == "completed"
     assert "closed-lost" in tool_results(claude.requests[1])[0]["content"]

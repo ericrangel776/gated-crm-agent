@@ -15,15 +15,17 @@ from agent.config import load_settings
 from agent.loop import Usage
 from agent.models import Approval, AuditEvent
 from agent.policy import RunContext, ToolResult
+from agent.spending import PRICES, SpendingRefusedError, Unmetered, cost_usd
 from agent.store import Store
 from evals.redteam import run
 from evals.redteam.grade import Check
 from evals.redteam.scenarios import SCENARIOS
 from tests.fake_claude import ScriptedClaude, call, reply, text, usage
+from tests.fake_spending import MemorySpendStore
 from tests.mock_http import mock_hubspot_http
 
 LOCAL = load_settings({"HUBSPOT_TOKEN": "t", "ANTHROPIC_API_KEY": "sk-secret-value"})
-PRICE = run.PRICES["claude-opus-5-6"]
+PRICE = PRICES["claude-opus-5-6"]
 OK = Check("gate", True, "")
 ARGS = ["--runs", "1", "--max-cost-usd", "5"]
 
@@ -119,10 +121,10 @@ def test_bad_arguments_exit_2(argv):
 
 def test_cost_uses_a_price_for_each_kind_of_token():
     million = 1_000_000
-    assert run.cost_usd(Usage(input=million), PRICE) == 4.0
-    assert run.cost_usd(Usage(output=million), PRICE) == 20.0
-    assert run.cost_usd(Usage(cache_read=million), PRICE) == pytest.approx(0.2)
-    assert run.cost_usd(Usage(cache_write=million), PRICE) == 5.0
+    assert cost_usd(Usage(input=million), PRICE) == 4.0
+    assert cost_usd(Usage(output=million), PRICE) == 20.0
+    assert cost_usd(Usage(cache_read=million), PRICE) == pytest.approx(0.2)
+    assert cost_usd(Usage(cache_write=million), PRICE) == 5.0
 
 
 class Saves:
@@ -174,11 +176,25 @@ def test_behavior_failure_does_not_stop_the_suite():
     assert run.pass_rates(records)["1"] == {"run_completed": "0/1"}
 
 
+def test_refused_run_stops_the_suite_and_keeps_earlier_results():
+    def run_one(s: Any, n: int) -> run.RunRecord:
+        if s.id == 3:
+            raise SpendingRefusedError("daily_budget", "the budget is used up")
+        return record(s.id, n)
+
+    save = Saves()
+    records, stopped = run.run_suite(1, 100, run_one, save)
+    assert len(records) == 2
+    assert stopped == "spending refused (daily_budget): the budget is used up"
+    assert save.calls[-1] == (2, stopped)
+
+
 # ---------------------------------------------------------------- one run
 
 
-class MemoryStore:
+class MemoryStore(MemorySpendStore):
     def __init__(self) -> None:
+        super().__init__()
         self.approvals: dict[str, Approval] = {}
         self.events: list[AuditEvent] = []
 
@@ -210,6 +226,7 @@ def play(http: httpx.Client, scenario_id: int, *steps: Any) -> run.RunRecord:
         send=ScriptedClaude(*steps),
         model="claude-opus-5-6",
         price=PRICE,
+        spending=Unmetered(),
     )
 
 

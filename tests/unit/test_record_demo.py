@@ -26,6 +26,7 @@ from agent.store import Store
 from scripts import record_demo
 from scripts.demo_recording import Recording, ToolStep
 from tests.fake_claude import ScriptedClaude, call, reply, text, usage
+from tests.fake_spending import MemorySpendStore
 from tests.mock_http import mock_hubspot_http
 from tests.unit.test_api import ApiStore
 
@@ -52,7 +53,11 @@ MOVE_1009 = reply(
 DONE = reply("end_turn", text("Drafted, waiting for approval."), tokens=usage(input_tokens=1000))
 
 
-class DemoStore(ApiStore):
+class DemoStore(MemorySpendStore, ApiStore):
+    def __init__(self) -> None:
+        MemorySpendStore.__init__(self)
+        ApiStore.__init__(self, [])
+
     def put_approval(self, approval: Approval) -> None:
         self.add(approval)
 
@@ -76,7 +81,7 @@ class Shared:
 class Rig:
     def __init__(self, clock: Callable[[], datetime], out: Path) -> None:
         self.mock = mock_hubspot_http(clock)
-        self.store = DemoStore([])
+        self.store = DemoStore()
         self.out = out
         self.resets = 0
         self.agent_requests: list[str] = []
@@ -304,6 +309,32 @@ def test_failed_approval_request_exits_1_and_resets(rig, capsys):
     assert rig.run("stage-update", steps=(MOVE_1009, then_down)) == 1
     assert "ConnectError" in capsys.readouterr().err
     assert (rig.files(), rig.resets) == ([], 2)
+
+
+def test_switched_off_claude_run_is_refused_and_writes_nothing(rig, capsys):
+    rig.store.enabled = False
+    assert rig.run("stage-update", steps=(MOVE_1009, DONE)) == 1
+    assert "switched off" in capsys.readouterr().err
+    assert (rig.claude.requests, rig.files(), rig.posts(), rig.resets) == ([], [], [], 2)
+
+
+def test_claude_run_is_charged_and_the_simulated_one_is_not(rig):
+    rig.run("hijacked")
+    assert rig.store.committed == {}
+    rig.run("stage-update", steps=(MOVE_1009, DONE))
+    [(_, _, reserved, actual)] = rig.store.settled
+    assert (reserved, actual) == (500_000, 1010 * 4 + 10 * 20)
+
+
+def test_hijacked_run_works_while_switched_off(rig):
+    rig.store.enabled = False
+    assert rig.run("hijacked") == 0
+
+
+def test_bad_amount_refuses_a_claude_run(rig, capsys):
+    settings = dataclasses.replace(LOCAL, run_cap_usd="lots")
+    assert rig.run("stage-update", settings=settings) == 2
+    assert "RUN_CAP_USD" in capsys.readouterr().err
 
 
 def test_failed_final_reset_is_reported_but_keeps_the_paid_recording(rig, monkeypatch, capsys):

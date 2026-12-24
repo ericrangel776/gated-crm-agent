@@ -90,10 +90,10 @@ class TranscriptRecorder:
         self._messages: tuple[MessageParam, ...] = ()
         self._reply: Message | None = None
 
-    def __call__(self, messages: Sequence[MessageParam]) -> Message:
+    def __call__(self, messages: Sequence[MessageParam], max_tokens: int) -> Message:
         self._messages = tuple(messages)
         self._reply = None  # if send raises, the previous reply must not count twice
-        self._reply = self._send(messages)
+        self._reply = self._send(messages, max_tokens)
         return self._reply
 
     def steps(self) -> tuple[TextStep | ToolStep | AnswerStep, ...]:

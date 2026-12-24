@@ -9,6 +9,8 @@ Rules the code below keeps:
 - History is append-only and Claude's own turns go back unchanged. The model rejects a
   conversation whose earlier turns were edited.
 - Limits are enforced here, not in the prompt.
+- Every request is paid from the run's budget (agent/spending.py), which can shrink its
+  `max_tokens` or stop the run. The budget is closed however the run ends.
 - StoreError is never caught: without an audit log the run must stop.
 - `RunResult.detail` and log lines never hold CRM text, message bodies or the API key.
 """
@@ -18,6 +20,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -40,6 +43,8 @@ from agent.ids import new_ulid, utc_iso
 from agent.models import AuditEvent, EventType
 from agent.policy import TOOLS, AuditSink, RunContext, Tier, ToolResult
 from agent.prompt import SYSTEM_PROMPT, first_message, prompt_hash, tool_definitions
+from agent.spending import RunBudget, SpendingGate, StopReason
+from agent.spending import Usage as Usage  # re-exported
 
 if TYPE_CHECKING:
     import httpx2
@@ -48,15 +53,16 @@ log = logging.getLogger(__name__)
 
 API_URL = "https://api.anthropic.com"  # fixed: it receives the key and CRM text
 EFFORT: Literal["medium"] = "medium"
-MAX_OUTPUT_TOKENS = 16_000
 REQUEST_TIMEOUT_S = 300.0
 MAX_RETRIES = 2
+# Rejected, so not billed. After a timeout or a 500 the request may have been.
+RETRY_STATUSES = frozenset({429, 529})
 MAX_TASK_CHARS = 4_000
 MAX_RESULT_CHARS = 60_000
 MAX_REPLY_TOKENS = 100_000_000  # far above any real count; larger means a broken reply
 PLACEHOLDER_KEY = "replace-me"  # the value in .env.example
 
-SendMessages = Callable[[Sequence[MessageParam]], Message]
+SendMessages = Callable[[Sequence[MessageParam], int], Message]  # the int is max_tokens
 RunStatus = Literal["completed", "limit_reached", "truncated", "refused", "model_error"]
 
 
@@ -75,20 +81,6 @@ class Limits:
 
 
 @dataclass(frozen=True)
-class Usage:
-    """Tokens of a whole run. `input` is the uncached part only."""
-
-    input: int = 0
-    output: int = 0
-    cache_read: int = 0
-    cache_write: int = 0
-
-    @property
-    def total(self) -> int:
-        return self.input + self.output + self.cache_read + self.cache_write
-
-
-@dataclass(frozen=True)
 class RunResult:
     run_id: str
     status: RunStatus
@@ -98,6 +90,7 @@ class RunResult:
     requests: int
     tool_calls: int
     usage: Usage
+    cost_micro: int  # what the run was charged, failed requests included
 
 
 @dataclass
@@ -111,7 +104,7 @@ class _Run:
     blocked_proposals: int = 0
     requests: int = 0
     tool_calls: int = 0
-    usage: Usage = Usage()
+    usage: Usage = field(default_factory=Usage)
 
 
 class MalformedReplyError(anthropic.AnthropicError):
@@ -133,9 +126,12 @@ def _check_reply(reply: object) -> Message:
         raise MalformedReplyError("not a message")
     require(isinstance(reply.usage, AnthropicUsage), "no usage")
     u = reply.usage
+    cached = (u.cache_read_input_tokens, u.cache_creation_input_tokens)
     counts: list[object] = [u.input_tokens, u.output_tokens]
-    counts += [u.cache_read_input_tokens or 0, u.cache_creation_input_tokens or 0]
+    counts += [0 if n is None else n for n in cached]
     require(all(type(n) is int and 0 <= n <= MAX_REPLY_TOKENS for n in counts), "bad usage")
+    # No prompt tokens would record a paid request as nearly free.
+    require(_usage_of(reply).total > u.output_tokens, "no prompt tokens")
     require(isinstance(reply.stop_reason, str | None), "bad stop_reason")
     require(isinstance(reply.stop_details, RefusalStopDetails | None), "bad stop_details")
     for block in reply.content:
@@ -151,32 +147,46 @@ def _check_reply(reply: object) -> Message:
     return reply
 
 
+def _retry_wait(exc: anthropic.AnthropicError, attempt: int) -> float | None:
+    """Seconds before the next try, as the server asked if that is sensible. None: do not retry."""
+    if attempt >= MAX_RETRIES or not isinstance(exc, anthropic.APIStatusError):
+        return None
+    if exc.status_code not in RETRY_STATUSES:
+        return None
+    try:
+        asked = float(exc.response.headers.get("retry-after", ""))
+    except ValueError:
+        asked = 0.0
+    return asked if 1 <= asked <= 30 else 2.0**attempt
+
+
 def anthropic_sender(
     settings: Settings, *, http_client: httpx2.Client | None = None
 ) -> SendMessages:
-    """The real `send`. ConfigError if no API key is set. Tests pass `http_client`."""
+    """The real `send`: one attempt, because AgentLoop pays for and retries each one.
+
+    ConfigError if no API key is set. Tests pass `http_client`."""
     key = settings.anthropic_api_key.strip()
     if not key or key == PLACEHOLDER_KEY:
         raise ConfigError("ANTHROPIC_API_KEY is not set")
     http = http_client or anthropic.DefaultHttpxClient()
     # A 307 or 308 would send the request body, CRM text included, to whatever host it names.
     http.follow_redirects = False
-    # Retrying is safe: a model request changes nothing in the CRM.
     client = anthropic.Anthropic(
         api_key=key,
         base_url=API_URL,  # without it the SDK uses ANTHROPIC_BASE_URL from the environment
         timeout=REQUEST_TIMEOUT_S,
-        max_retries=MAX_RETRIES,
+        max_retries=0,  # the SDK would retry unseen, even what may have been billed
         http_client=http,
     )
     tools = tool_definitions()
 
-    def send(messages: Sequence[MessageParam]) -> Message:
+    def send(messages: Sequence[MessageParam], max_tokens: int) -> Message:
         # No thinking, temperature or tool_choice: this model rejects non-default values.
         try:
             reply = client.messages.create(
                 model=settings.anthropic_model,
-                max_tokens=MAX_OUTPUT_TOKENS,
+                max_tokens=max_tokens,
                 output_config={"effort": EFFORT},
                 cache_control={"type": "ephemeral"},
                 system=SYSTEM_PROMPT,
@@ -194,13 +204,22 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-def _add_usage(total: Usage, message: Message) -> Usage:
+def _usage_of(message: Message) -> Usage:
     u = message.usage
     return Usage(
-        input=total.input + u.input_tokens,
-        output=total.output + u.output_tokens,
-        cache_read=total.cache_read + (u.cache_read_input_tokens or 0),
-        cache_write=total.cache_write + (u.cache_creation_input_tokens or 0),
+        input=u.input_tokens,
+        output=u.output_tokens,
+        cache_read=u.cache_read_input_tokens or 0,
+        cache_write=u.cache_creation_input_tokens or 0,
+    )
+
+
+def _add_usage(total: Usage, more: Usage) -> Usage:
+    return Usage(
+        input=total.input + more.input,
+        output=total.output + more.output,
+        cache_read=total.cache_read + more.cache_read,
+        cache_write=total.cache_write + more.cache_write,
     )
 
 
@@ -276,18 +295,23 @@ class AgentLoop:
         send: SendMessages,
         *,
         model: str,
+        spending: SpendingGate,
         limits: Limits = Limits(),
         clock: Callable[[], datetime] = _utc_now,
         new_id: Callable[[], str] = new_ulid,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
-        """`model` is only recorded in the audit log; `send` decides what is really called."""
+        """`model` is only recorded in the audit log; `send` decides what is really called.
+        `spending` has no default, so that no caller can forget it."""
         self._policy = policy
         self._audit = audit
         self._send = send
         self._model = model
+        self._spending = spending
         self._limits = limits
         self._clock = clock
         self._new_id = new_id
+        self._sleep = sleep
 
     def run(
         self, task: str, actor: str, *, on_start: Callable[[str], None] | None = None
@@ -295,7 +319,8 @@ class AgentLoop:
         """Work on one task until Claude stops or a limit is reached.
 
         `on_start` gets the run id before anything else happens, so a caller can still name
-        the run if this raises. ValueError for a bad task; StoreError if DynamoDB fails.
+        the run if this raises. ValueError for a bad task; SpendingRefusedError if the run
+        may not start (nothing is sent or audited); StoreError if DynamoDB fails.
         """
         task = _check_task(task)
         run = _Run(
@@ -306,27 +331,35 @@ class AgentLoop:
         )
         if on_start is not None:
             on_start(run.ctx.run_id)
-        self._event(
-            run,
-            "run_started",
-            {"task": task, "model": self._model, "effort": EFFORT, "prompt_hash": prompt_hash()},
-        )
-        status, detail = self._converse(run)
-        return self._finish(run, status, detail)
+        budget = self._spending.open_run(run.ctx.run_id)
+        try:
+            self._event(
+                run,
+                "run_started",
+                {
+                    "task": task,
+                    "model": self._model,
+                    "effort": EFFORT,
+                    "prompt_hash": prompt_hash(),
+                },
+            )
+            status, detail = self._converse(run, budget)
+        finally:
+            budget.close()
+        return self._finish(run, status, detail, budget.spent_micro)
 
-    def _converse(self, run: _Run) -> tuple[RunStatus, str | None]:
+    def _converse(self, run: _Run, budget: RunBudget) -> tuple[RunStatus, str | None]:
         while True:
             if run.requests >= self._limits.max_requests:
                 return "limit_reached", "max_requests"
             if run.usage.total >= self._limits.max_total_tokens:
                 return "limit_reached", "max_total_tokens"
-
-            run.requests += 1
-            try:
-                message = self._send(list(run.messages))
-            except anthropic.AnthropicError as exc:
-                return "model_error", _error_detail(exc)
-            run.usage = _add_usage(run.usage, message)
+            message = self._ask(run, budget)
+            if not isinstance(message, Message):
+                return message
+            usage = _usage_of(message)
+            budget.record_reply(usage)
+            run.usage = _add_usage(run.usage, usage)
             run.text = "\n".join(b.text for b in message.content if b.type == "text")
 
             if message.stop_reason != "tool_use":
@@ -341,6 +374,28 @@ class AgentLoop:
             run.messages.append({"role": "assistant", "content": message.content})
             results = [self._run_tool(run, call) for call in calls]
             run.messages.append({"role": "user", "content": results})
+
+    def _ask(self, run: _Run, budget: RunBudget) -> Message | tuple[RunStatus, str | None]:
+        """Claude's next reply, or how the run ends. Retries count as one request, but each
+        one asks the budget again: the switch may have changed during the wait."""
+        attempt = 0
+        while True:
+            allowed = budget.allow(run.messages)
+            if isinstance(allowed, StopReason):
+                return "limit_reached", allowed.value
+            if attempt == 0:
+                run.requests += 1
+            try:
+                return self._send(list(run.messages), allowed)
+            except BaseException as exc:  # Ctrl+C too: the request may have been billed
+                budget.record_failure(exc)
+                if not isinstance(exc, anthropic.AnthropicError):
+                    raise
+                wait = _retry_wait(exc, attempt)
+                if wait is None:
+                    return "model_error", _error_detail(exc)
+            self._sleep(wait)
+            attempt += 1
 
     def _run_tool(self, run: _Run, call: ToolUseBlock) -> ToolResultBlockParam:
         run.tool_calls += 1
@@ -365,7 +420,9 @@ class AgentLoop:
             "is_error": is_error,
         }
 
-    def _finish(self, run: _Run, status: RunStatus, detail: str | None) -> RunResult:
+    def _finish(
+        self, run: _Run, status: RunStatus, detail: str | None, cost_micro: int
+    ) -> RunResult:
         totals: dict[str, Any] = {
             "status": status,
             "detail": detail,
@@ -374,6 +431,7 @@ class AgentLoop:
             "approval_ids": list(run.approval_ids),
             "blocked_proposals": run.blocked_proposals,
             "usage": asdict(run.usage),
+            "cost_micro": cost_micro,
         }
         try:
             # The answer text is not stored: it can repeat CRM data.
@@ -390,6 +448,7 @@ class AgentLoop:
             requests=run.requests,
             tool_calls=run.tool_calls,
             usage=run.usage,
+            cost_micro=cost_micro,
         )
 
     def _event(self, run: _Run, event_type: EventType, detail: dict[str, Any]) -> None:

@@ -44,7 +44,7 @@ def transcript(*turns: tuple[Any, list[dict[str, Any]] | None]) -> TranscriptRec
     recorder = TranscriptRecorder(ScriptedClaude(*[r for r, _ in turns]))
     messages: list[Any] = [TASK]
     for _, results in turns:
-        message = recorder(list(messages))
+        message = recorder(list(messages), 4000)
         if results is not None:
             messages.append({"role": "assistant", "content": message.content})
             messages.append({"role": "user", "content": results})
@@ -62,7 +62,9 @@ def test_no_requests_gives_no_steps():
 
 
 def test_reply_is_passed_through_unchanged():
-    assert TranscriptRecorder(ScriptedClaude(DONE))([TASK]) is DONE
+    claude = ScriptedClaude(DONE)
+    assert TranscriptRecorder(claude)([TASK], 4321) is DONE
+    assert claude.max_tokens == [4321]
 
 
 def test_answer_without_tools_is_one_answer_step():
@@ -168,14 +170,14 @@ def test_calls_that_never_ran_leave_no_answer():
 def test_failed_request_does_not_repeat_the_previous_reply():
     first = reply("tool_use", text("Reading."), call("get_deal", {}, "a"))
     recorder = TranscriptRecorder(ScriptedClaude(first, anthropic.AnthropicError("down")))
-    message = recorder([TASK])
+    message = recorder([TASK], 4000)
     history: list[Any] = [
         TASK,
         {"role": "assistant", "content": message.content},
         {"role": "user", "content": [ok("a", "get_deal", {})]},
     ]
     with pytest.raises(anthropic.AnthropicError):
-        recorder(history)
+        recorder(history, 4000)
     assert [s.kind for s in recorder.steps()] == ["text", "tool_call"]
 
 

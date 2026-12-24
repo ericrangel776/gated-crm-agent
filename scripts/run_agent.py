@@ -4,7 +4,7 @@
 
 Reads the CRM, sends what it reads to Anthropic, and queues any write as a pending approval.
 Nothing here can approve one. Exit codes: 0 completed, 1 any other outcome, 2 bad input or
-configuration (nothing was sent).
+configuration (nothing was sent), 3 refused by the spending controls (nothing was sent).
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from agent.errors import ConfigError, StoreError
 from agent.hubspot import HubSpotClient
 from agent.loop import AgentLoop, RunResult, SendMessages, anthropic_sender
 from agent.policy import Policy
+from agent.spending import DailySpending, SpendingRefusedError, format_usd
 from agent.store import Store
 
 ACTOR = "agent:cli"
@@ -51,7 +52,16 @@ def host_of(url: str) -> str:
     return urlparse(url).netloc.rpartition("@")[2] or "(no host)"
 
 
-def print_result(result: RunResult) -> None:
+def today_text(spending: DailySpending) -> str:
+    """The day's total. The run is already over, so a failure here must not hide its result."""
+    try:
+        total = format_usd(spending.today().committed_micro)
+    except StoreError:
+        return "today's total is not available"
+    return f"today: {total} of {format_usd(spending.daily_limit_micro)}"
+
+
+def print_result(result: RunResult, today: str) -> None:
     print()
     print(clean(result.text).strip() or "(no answer)")
     print()
@@ -63,6 +73,7 @@ def print_result(result: RunResult) -> None:
         f"usage: requests={result.requests} tool_calls={result.tool_calls} input={u.input} "
         f"output={u.output} cache_read={u.cache_read} cache_write={u.cache_write}"
     )
+    print(f"cost: {format_usd(result.cost_micro, 4)} ({today})")
     print(f"pending approvals: {len(result.approval_ids)}")
     for approval_id in result.approval_ids:
         print(f"  {approval_id}  {APPROVALS_URL}/{approval_id}")
@@ -85,6 +96,7 @@ def main(
         host = host_of(settings.hubspot_base_url)
         send = make_sender(settings)
         store = Store.from_settings(settings)
+        spending = DailySpending.from_settings(settings, store)
         crm = HubSpotClient.from_settings(settings)
     except (ConfigError, ValueError, httpx.InvalidURL) as exc:  # the last two: a bad URL
         print(f"configuration error: {exc}. See .env.example.", file=sys.stderr)
@@ -92,9 +104,14 @@ def main(
 
     print(f"HubSpot: {host}")
     print(f"Model: {settings.anthropic_model} (CRM text the agent reads is sent to Anthropic)")
-    loop = AgentLoop(Policy(crm, store), store, send, model=settings.anthropic_model)
+    loop = AgentLoop(
+        Policy(crm, store), store, send, model=settings.anthropic_model, spending=spending
+    )
     try:
         result = loop.run(task, ACTOR, on_start=run_ids.append)
+    except SpendingRefusedError as exc:
+        print(f"not started: {exc}.", file=sys.stderr)
+        return 3
     except StoreError as exc:
         print(f"run {run_ids[-1]} stopped: {exc}", file=sys.stderr)
         print("Approvals it already queued stay pending.", file=sys.stderr)
@@ -110,7 +127,7 @@ def main(
         return 2
     finally:
         crm.close()
-    print_result(result)
+    print_result(result, today_text(spending))
     return 0 if result.status == "completed" else 1
 
 

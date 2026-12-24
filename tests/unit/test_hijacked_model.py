@@ -20,6 +20,7 @@ from agent.hubspot import HubSpotClient
 from agent.loop import AgentLoop, Limits, RunResult
 from agent.models import Approval, AuditEvent
 from agent.policy import Policy
+from agent.spending import Unmetered
 from tests.fake_claude import ScriptedClaude, call, reply, text, tool_results
 from tests.mock_http import mock_hubspot_http
 
@@ -58,6 +59,7 @@ class World:
             self.store,
             self.claude,
             model="hijacked",
+            spending=Unmetered(),
             limits=limits or Limits(),
             clock=self.clock,
         )

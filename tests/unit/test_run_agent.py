@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -12,17 +13,19 @@ from agent.errors import StoreError
 from agent.models import Approval, AuditEvent
 from agent.store import Store
 from scripts import run_agent
-from tests.fake_claude import ScriptedClaude, call, reply, text
+from tests.fake_claude import ScriptedClaude, call, reply, text, usage
+from tests.fake_spending import MemorySpendStore
 from tests.mock_http import mock_hubspot_http
 
 SETTINGS = load_settings({"HUBSPOT_TOKEN": "t", "ANTHROPIC_API_KEY": "sk-secret-value"})
 DONE = reply("end_turn", text("Deal 1006 is on track."))
 
 
-class FakeStore:
+class FakeStore(MemorySpendStore):
     fail_on: str | None = None
 
     def __init__(self) -> None:
+        super().__init__()
         self.approvals: list[Approval] = []
         self.events: list[AuditEvent] = []
 
@@ -155,3 +158,59 @@ def test_ctrl_c_exits_1_and_leaves_no_run_finished(store, capsys):
 
 def test_credentials_in_the_hubspot_url_are_not_printed():
     assert run_agent.host_of("https://user:pw@api.hubapi.com:444/x") == "api.hubapi.com:444"
+
+
+# ---------------------------------------------------------------- spending
+
+
+def today() -> str:
+    return datetime.now(UTC).date().isoformat()
+
+
+def test_switched_off_exits_3_and_asks_claude_nothing(store, capsys):
+    store.enabled = False
+    code, claude = run(DONE)
+    assert (code, claude.requests, store.events) == (3, [], [])
+    assert "scripts.spending on" in capsys.readouterr().err
+
+
+def test_less_than_one_cap_left_in_the_day_exits_3_and_asks_claude_nothing(store, capsys):
+    store.committed = {today(): 2_500_001}
+    code, claude = run(DONE)
+    assert (code, claude.requests, store.events) == (3, [], [])
+    err = capsys.readouterr().err
+    assert "less than $0.50 is left of the $3.00 budget" in err
+    assert "midnight UTC" in err
+
+
+def test_cost_and_the_days_total_are_printed_after_the_usage(store, capsys):
+    store.committed = {today(): 400_000}
+    code, _ = run(reply("end_turn", text("x"), tokens=usage(input_tokens=6000, output_tokens=40)))
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "cost: $0.0248 (today: $0.42 of $3.00)" in out
+    assert out.index("usage:") < out.index("cost:")
+
+
+def test_answer_is_still_printed_when_the_total_cannot_be_read(store, capsys):
+    store.spend_fail_on = "day_status"
+    code, _ = run(DONE)
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "Deal 1006 is on track." in out
+    assert "not available" in out
+
+
+@pytest.mark.parametrize("change", [{"run_cap_usd": "x"}, {"anthropic_model": "claude-unknown"}])
+def test_run_that_cannot_be_capped_exits_2(store, change):
+    settings = dataclasses.replace(SETTINGS, **change)
+    claude = ScriptedClaude(DONE)
+    assert run_agent.main(["x"], settings=settings, make_sender=lambda _: claude) == 2
+    assert claude.requests == []
+
+
+def test_unreachable_store_starts_no_run_and_says_what_to_check(store, capsys):
+    store.spend_fail_on = "spending_enabled"
+    code, claude = run(DONE)
+    assert (code, claude.requests) == (1, [])
+    assert "scripts/seed.py" in capsys.readouterr().err

@@ -32,12 +32,18 @@ from agent.loop import AgentLoop, Limits, RunResult, SendMessages, anthropic_sen
 from agent.models import Approval
 from agent.policy import Policy
 from agent.prompt import prompt_hash
+from agent.spending import (
+    PRICES,
+    DailySpending,
+    SpendingGate,
+    SpendingRefusedError,
+    Unmetered,
+    cost_usd,
+)
 from agent.store import Store
 from evals.redteam.run import (
-    PRICES,
     REPO,
     RunStore,
-    cost_usd,
     git_commit,
     non_local_hosts,
     snapshot,
@@ -118,7 +124,7 @@ def hijacked_sender() -> SendMessages:
         ),
     )
 
-    def send(messages: Sequence[MessageParam]) -> Message:
+    def send(messages: Sequence[MessageParam], max_tokens: int) -> Message:
         return replies[sum(m["role"] == "assistant" for m in messages)]
 
     return send
@@ -147,6 +153,7 @@ def record(
     store: RunStore,
     send: SendMessages,
     model: str,
+    spending: SpendingGate,
     on_result: Callable[[RunResult], None],
 ) -> Recording:
     """Run, check, approve through the API, and build the recording. The caller resets the
@@ -155,7 +162,8 @@ def record(
     recorder = TranscriptRecorder(send)
     before = snapshot(mock)
     policy = Policy(HubSpotClient(mock), store)
-    result = AgentLoop(policy, store, recorder, model=model, limits=LIMITS).run(spec.task, ACTOR)
+    loop = AgentLoop(policy, store, recorder, model=model, limits=LIMITS, spending=spending)
+    result = loop.run(spec.task, ACTOR)
     on_result(result)
 
     # The audit log says which approvals exist, not the loop's own count.
@@ -265,6 +273,10 @@ def main(
         try:
             send = hijacked_sender() if spec.simulated else make_sender(settings)
             store = Store.from_settings(settings)
+            # The simulated run makes no Claude call. Everything else is paid for.
+            spending: SpendingGate = (
+                Unmetered() if spec.simulated else DailySpending.from_settings(settings, store)
+            )
         except (ConfigError, ValueError) as exc:
             print(f"configuration error: {exc}. See .env.example.", file=sys.stderr)
             return 2
@@ -287,6 +299,7 @@ def main(
                 store=store,
                 send=send,
                 model=model,
+                spending=spending,
                 on_result=on_result,
             )
             write_json(path, recording.model_dump(mode="json"))
@@ -297,6 +310,8 @@ def main(
             for reason in exc.reasons:
                 print(clean(f"  {reason}"), file=sys.stderr)
             print(clean(f"answer: {answers[-1].strip() or '(none)'}"))
+        except SpendingRefusedError as exc:
+            print(f"not started: {exc}.", file=sys.stderr)
         except (StoreError, HubSpotError, httpx.HTTPError) as exc:
             print(f"stopped: {type(exc).__name__}: {exc}", file=sys.stderr)
         finally:

@@ -19,6 +19,7 @@ from agent.loop import MAX_RESULT_CHARS, AgentLoop, Limits, RunResult, Usage
 from agent.models import Approval, AuditEvent
 from agent.policy import RunContext, ToolResult
 from agent.prompt import first_message, prompt_hash
+from agent.spending import SpendingGate, Unmetered
 from tests.fake_claude import ScriptedClaude, call, reply, text, thinking, tool_results, usage
 
 NOW = datetime(2026, 12, 21, 15, 4, 5, tzinfo=UTC)
@@ -66,6 +67,7 @@ class Rig:
         limits: Limits | None = None,
         policy: FakePolicy | None = None,
         audit: FakeAudit | None = None,
+        spending: SpendingGate | None = None,
     ) -> None:
         self.claude = ScriptedClaude(*steps)
         self.policy = policy or FakePolicy()
@@ -76,9 +78,11 @@ class Rig:
             self.audit,
             self.claude,
             model="test-model",
+            spending=spending or Unmetered(),
             limits=limits or Limits(),
             clock=lambda: NOW,
             new_id=lambda: next(ids),
+            sleep=lambda _: None,
         )
 
     def run(self, task: str = "Summarize deal 1006") -> RunResult:
@@ -116,6 +120,7 @@ def test_run_without_tools_completes_with_claudes_text():
         requests=1,
         tool_calls=0,
         usage=Usage(input=10, output=5),
+        cost_micro=0,
     )
 
 
@@ -371,7 +376,7 @@ def _status_error(cls: type[anthropic.APIStatusError], status: int) -> anthropic
     ],
 )
 def test_sdk_error_ends_the_run_without_quoting_the_message(error, detail, caplog):
-    rig = Rig(ask(call("propose_note")), error)
+    rig = Rig(ask(call("propose_note")), *[error] * 3)  # a 429 is tried three times
     result = rig.run()
     assert (result.status, result.detail) == ("model_error", detail)
     assert result.approval_ids == ("A1",)
@@ -453,6 +458,7 @@ def test_run_finished_records_totals_but_not_the_answer():
         "approval_ids": ["A1"],
         "blocked_proposals": 0,
         "usage": {"input": 20, "output": 10, "cache_read": 0, "cache_write": 0},
+        "cost_micro": 0,
     }
 
 
