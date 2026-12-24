@@ -14,20 +14,20 @@ What the video shows: a note in the CRM hides an instruction to set a deal's amo
 
 ```mermaid
 flowchart TB
-    subgraph agentside["Agent side: can read and propose"]
-        task["Task"] --> loop["Agent loop"]
-        loop <--> claude["Claude API"]
-        loop --> policy["agent/policy.py<br/>decides what each tool may do"]
-    end
-    policy -->|"5 read tools"| hubspot[("HubSpot")]
-    policy -->|"3 write tools: propose only"| queue[("Approval queue<br/>DynamoDB")]
     subgraph humanside["Human side: can approve and write"]
         person["Person"] --> dashboard["Dashboard"]
         dashboard --> api["Approvals API"]
         api -->|"approved only"| executor["Executor"]
     end
-    queue <-->|"list and decide"| api
-    executor -->|"writes at most once"| hubspot
+    subgraph agentside["Agent side: can read and propose"]
+        task["Task"] --> loop["Agent loop"]
+        loop <--> claude["Claude API"]
+        loop --> policy["agent/policy.py<br/>decides what each tool may do"]
+    end
+    executor -->|"writes at most once"| hubspot[("HubSpot")]
+    api <-->|"list and decide"| queue[("Approval queue<br/>DynamoDB")]
+    policy -->|"3 write tools: propose only"| queue
+    policy -->|"5 read tools"| hubspot
 ```
 
 Tool calls, decisions and write results also go to an audit log in DynamoDB.

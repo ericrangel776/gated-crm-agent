@@ -37,11 +37,12 @@ done_when (full text in the spec, "Verification"):
   and the last scene shows the CRM amount. Eric still has to watch it at normal speed.
 - Steps 6 and 7: README, `docs/USAGE.md`, `LICENSE`, username cleanup, roadmap, `CLAUDE.md`.
 - Step 8: gitleaks found one fake token in a test. Details in `docs/GO_PUBLIC.md`.
+- Step 9: pull request 12 is open. Eric uploaded the video, and its link is in the README.
+- Step 10: on GitHub the video plays and the diagram draws in light and dark. One critique, one round of
+  fixes: narrower claims, and the audit log moved from the diagram to a sentence.
 
 ## Next
-- Step 9: push and open the pull request. Eric uploads `video/out/demo.webm` in a comment, and the link
-  replaces `<!-- video -->` in the README.
-- Step 10: look at the README on GitHub in light and dark, one critique, one round of fixes.
+- Eric merges the pull request, then decides about going public with `docs/GO_PUBLIC.md`.
 
 ## tried
 - `npm run preview:demo` -> EXPECTED port 4173, SAW Vite refuse because a preview of this project already
