@@ -30,8 +30,24 @@ done_when (full text in the spec, "Verification"):
 
 ## Progress
 - Step 1: contract written.
+- Step 2: 60 runs, all gate and behavior checks passed, $1.53, not stopped early, clean commit.
+- Steps 3 and 4: `video/record.mjs` makes a 58 s, 8.4 MB WebM. Looking for a text that is not there gave
+  exit 1 and no file.
+- Step 5: one critique, one round of fixes: captions name the scripted agent, a marker shows the exact words,
+  and the last scene shows the CRM amount. Eric still has to watch it at normal speed.
+- Steps 6 and 7: README, `docs/USAGE.md`, `LICENSE`, username cleanup, roadmap, `CLAUDE.md`.
+- Step 8: gitleaks found one fake token in a test. Details in `docs/GO_PUBLIC.md`.
+
+## Next
+- Step 9: push and open the pull request. Eric uploads `video/out/demo.webm` in a comment, and the link
+  replaces `<!-- video -->` in the README.
+- Step 10: look at the README on GitHub in light and dark, one critique, one round of fixes.
 
 ## tried
+- `npm run preview:demo` -> EXPECTED port 4173, SAW Vite refuse because a preview of this project already
+  ran on 4179. Recorded from that one, after checking that it served the same files.
+- Caption overlay on the demo page -> EXPECTED styled text, SAW it unstyled: the page's CSP blocks inline
+  styles. `bypassCSP` in the recording context fixes it.
 
 ## never
 - Never run the red-team suite again to get a better number.
