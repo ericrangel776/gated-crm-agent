@@ -44,6 +44,12 @@ describe("catalog", () => {
   });
 });
 
+test("links to the source code", () => {
+  open("");
+  const link = screen.getByRole("link", { name: "Source code on GitHub" });
+  expect(link.getAttribute("href")).toBe("https://github.com/ericrangel776/gated-crm-agent");
+});
+
 describe.each(RUNS)("run $id", ({ id, recording }) => {
   const count = recording.steps.length;
 

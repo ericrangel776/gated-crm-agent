@@ -32,6 +32,9 @@ export function DemoApp() {
           gated-crm-agent reads a CRM freely, but every change it wants waits in a queue until a
           person approves it. Pick a run, watch what the agent did, then decide on its proposal.
         </p>
+        <p>
+          <a href="https://github.com/ericrangel776/gated-crm-agent">Source code on GitHub</a>
+        </p>
       </header>
       <nav aria-label="Recorded runs">
         <ul className="runs">
