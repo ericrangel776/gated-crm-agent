@@ -357,7 +357,7 @@ class ResendingClient:
 @pytest.fixture
 def resending(fresh_store: Store) -> Store:
     client: Any = ResendingClient(fresh_store._client)
-    return Store(client, fresh_store._approvals, fresh_store._audit)
+    return Store(client, fresh_store._approvals, fresh_store._audit, fresh_store._spending)
 
 
 def test_resent_transitions_succeed_and_bump_version_once_each(resending: Store) -> None:

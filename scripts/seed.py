@@ -1,7 +1,7 @@
 """Create the DynamoDB tables and reset the mock HubSpot store.
 
 Run from the repo root: `uv run python -m scripts.seed`. Idempotent: existing tables
-are left as-is.
+are left as-is, and so is the spending switch: a new one is on, an existing one never changes.
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ import os
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 from urllib.parse import urlparse
 
@@ -36,6 +37,8 @@ class DynamoClient(Protocol):
 
     def create_table(self, **kwargs: Any) -> Any: ...
 
+    def put_item(self, **kwargs: Any) -> Any: ...
+
     def get_waiter(self, waiter_name: Literal["table_exists"]) -> TableExistsWaiter: ...
 
 
@@ -45,6 +48,7 @@ class Config:
     region: str
     approvals_table: str
     audit_table: str
+    spending_table: str
     mock_hubspot_url: str
 
 
@@ -55,6 +59,7 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         region=e.get("AWS_REGION", "us-east-1"),
         approvals_table=e.get("APPROVALS_TABLE", "approvals"),
         audit_table=e.get("AUDIT_TABLE", "audit_log"),
+        spending_table=e.get("SPENDING_TABLE", "spending"),
         mock_hubspot_url=e.get("MOCK_HUBSPOT_URL", "http://localhost:8081"),
     )
 
@@ -108,6 +113,36 @@ def audit_table_spec(name: str) -> CreateTableInputTypeDef:
             }
         ],
     }
+
+
+def spending_table_spec(name: str) -> CreateTableInputTypeDef:
+    """spending: PK pk, "switch" or "day#<UTC date>". No index."""
+    return {
+        "TableName": name,
+        "BillingMode": "PAY_PER_REQUEST",
+        "AttributeDefinitions": [{"AttributeName": "pk", "AttributeType": "S"}],
+        "KeySchema": [{"AttributeName": "pk", "KeyType": "HASH"}],
+    }
+
+
+def ensure_switch(client: DynamoClient, table: str) -> str:
+    """Create the spending switch as on if it is missing. Returns 'created' or 'exists'."""
+    now = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    try:
+        client.put_item(
+            TableName=table,
+            Item={
+                "pk": {"S": "switch"},
+                "enabled": {"BOOL": True},
+                "changed_at": {"S": now},
+            },
+            ConditionExpression="attribute_not_exists(pk)",
+        )
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+            raise
+        return "exists"
+    return "created"
 
 
 def client_kwargs(cfg: Config, env: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -181,9 +216,17 @@ def main(sleep: Callable[[float], None] = time.sleep) -> int:
         print(f"DynamoDB not reachable at {cfg.dynamodb_endpoint}: is docker compose up?")
         return 1
 
-    for spec in (approvals_table_spec(cfg.approvals_table), audit_table_spec(cfg.audit_table)):
+    for spec in (
+        approvals_table_spec(cfg.approvals_table),
+        audit_table_spec(cfg.audit_table),
+        spending_table_spec(cfg.spending_table),
+    ):
         status = ensure_table(client, spec)
         print(f"table {spec['TableName']}: {status}, ACTIVE")
+    if ensure_switch(client, cfg.spending_table) == "created":
+        print("spending switch: created, on")
+    else:
+        print("spending switch: already exists, left as-is")
 
     try:
         counts = reset_mock(cfg.mock_hubspot_url)

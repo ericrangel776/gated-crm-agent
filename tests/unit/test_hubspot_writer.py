@@ -67,8 +67,11 @@ def settings(token: str) -> Settings:
         region="us-east-1",
         approvals_table="approvals",
         audit_table="audit_log",
+        spending_table="spending",
         anthropic_api_key="",
         anthropic_model="claude-opus-5-6",
+        run_cap_usd="0.50",
+        daily_budget_usd="3.00",
     )
 
 

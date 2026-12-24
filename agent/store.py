@@ -1,8 +1,11 @@
-"""DynamoDB access for the approvals and audit_log tables.
+"""DynamoDB access for the approvals, audit_log and spending tables.
 
 approvals: PK approval_id; GSI by_status (status, created_at) for the pending queue.
 audit_log: PK run_id, SK "<ts>#<event_id>"; sparse GSI by_object (object_ref, sk).
-See docs/specs/week0-scaffold.md for the full key design.
+spending: PK pk. Item "switch" (enabled, changed_at); one item "day#<UTC date>" per day
+(committed: micro-dollars, open: map of run id to its reserved amount).
+See docs/specs/week0-scaffold.md for the full key design, and
+docs/specs/spending-controls.md for spending.
 
 Encoding rules:
 - Top-level attributes whose value is None are omitted, never written as NULL, so an
@@ -23,6 +26,8 @@ failure, so we can tell it is ours:
   Never compare status or decided_by instead: two identical requests would both "win",
   and both would write to HubSpot.
 - an insert has a ULID in its key, so a stored item equal to the one we sent is ours.
+- a day's `open` map says whether a run's reservation was made (its run id is there) or
+  settled (it is gone), so neither can change `committed` twice.
 """
 
 from __future__ import annotations
@@ -30,6 +35,7 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal
@@ -46,6 +52,7 @@ from agent.config import Settings
 from agent.errors import ConflictError, StoreError
 from agent.ids import new_ulid, utc_iso
 from agent.models import Approval, ApprovalStatus, AuditEvent
+from agent.spending import DayStatus
 
 if TYPE_CHECKING:
     from mypy_boto3_dynamodb import DynamoDBClient
@@ -56,6 +63,7 @@ log = logging.getLogger(__name__)
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "dynamodb"})
 BY_STATUS_INDEX = "by_status"
 BY_OBJECT_INDEX = "by_object"
+SWITCH_KEY = "switch"
 # Limit sent on every Query page. Tests lower it to force pagination.
 QUERY_PAGE_SIZE = 100
 
@@ -129,6 +137,10 @@ def _store_error(op: str, exc: Exception, conflict: str = "item already exists")
     return StoreError(f"DynamoDB {op} failed: {type(exc).__name__}")
 
 
+def _day_key(day: str) -> dict[str, Any]:
+    return {"pk": {"S": f"day#{day}"}}
+
+
 def _conflicting_item(exc: Exception) -> Mapping[str, Any] | None:
     """The stored item, if `exc` is a failed condition on an item that exists."""
     if not isinstance(exc, ClientError):
@@ -139,20 +151,28 @@ def _conflicting_item(exc: Exception) -> Mapping[str, Any] | None:
     return response.get("Item") or None
 
 
+@dataclass(frozen=True)
+class SwitchStatus:
+    enabled: bool
+    changed_at: str | None  # None: the record is missing, which means off
+
+
 class Store:
-    """Approval queue and audit log on DynamoDB (low-level client)."""
+    """Approval queue, audit log and spending record on DynamoDB (low-level client)."""
 
     def __init__(
         self,
         client: DynamoDBClient,
         approvals_table: str,
         audit_table: str,
+        spending_table: str,
         *,
         new_token: Callable[[], str] = new_ulid,
     ) -> None:
         self._client = client
         self._approvals = approvals_table
         self._audit = audit_table
+        self._spending = spending_table
         self._new_token = new_token
 
     @classmethod
@@ -166,7 +186,7 @@ class Store:
             aws_access_key_id=key_id,
             aws_secret_access_key=secret,
         )
-        return cls(client, s.approvals_table, s.audit_table)
+        return cls(client, s.approvals_table, s.audit_table, s.spending_table)
 
     # approvals
 
@@ -320,7 +340,114 @@ class Store:
         }
         return self._query("events_for_object", params, None, self._event)
 
+    # spending (satisfies agent.spending.SpendStore)
+
+    def switch_status(self) -> SwitchStatus:
+        item = self._get_spending("switch_status", SWITCH_KEY)
+        if item is None:
+            return SwitchStatus(enabled=False, changed_at=None)
+        # Anything but a stored true is off: a damaged record must not spend.
+        return SwitchStatus(item.get("enabled") is True, str(item.get("changed_at")))
+
+    def spending_enabled(self) -> bool:
+        return self.switch_status().enabled
+
+    def set_switch(self, enabled: bool, now: datetime) -> None:
+        try:
+            self._client.put_item(
+                TableName=self._spending,
+                Item=_serialize({"pk": SWITCH_KEY, "enabled": enabled, "changed_at": utc_iso(now)}),
+            )
+        except (ClientError, BotoCoreError) as exc:
+            raise _store_error("set_switch", exc) from exc
+
+    def reserve(self, day: str, run_id: str, amount: int, daily_limit: int) -> bool:
+        """Take `amount` micro-dollars from the day for this run. False if it does not fit."""
+        self._create_day(day)
+        try:
+            resp = self._client.update_item(
+                TableName=self._spending,
+                Key=_day_key(day),
+                UpdateExpression="SET #c = #c + :amount, #o.#run = :amount",
+                ConditionExpression=(
+                    "#c <= :room AND attribute_exists(#o) AND attribute_not_exists(#o.#run)"
+                ),
+                ExpressionAttributeNames={"#c": "committed", "#o": "open", "#run": run_id},
+                ExpressionAttributeValues={
+                    ":amount": {"N": str(amount)},
+                    ":room": {"N": str(daily_limit - amount)},
+                },
+                ReturnValues="ALL_NEW",
+                ReturnValuesOnConditionCheckFailure="ALL_OLD",
+            )
+        except (ClientError, BotoCoreError) as exc:
+            stored = _conflicting_item(exc)
+            if stored is None:
+                raise _store_error("reserve", exc) from exc
+            # Our run already in `open`: this was a resend, and the first attempt got it.
+            return run_id in self._day(day, _deserialize(stored)).open_runs
+        status = self._day(day, _deserialize(resp.get("Attributes", {})))
+        if status.committed_micro < amount:  # it was below zero before
+            raise StoreError(f"the spending record of {day} is damaged")
+        return True
+
+    def _create_day(self, day: str) -> None:
+        """Start the day's record at zero, unless there is one, however damaged."""
+        try:
+            self._client.put_item(
+                TableName=self._spending,
+                Item={**_day_key(day), "committed": {"N": "0"}, "open": {"M": {}}},
+                ConditionExpression="attribute_not_exists(pk)",
+            )
+        except (ClientError, BotoCoreError) as exc:
+            error = _store_error("reserve", exc)
+            if not isinstance(error, ConflictError):
+                raise error from exc
+
+    def settle(self, day: str, run_id: str, reserved: int, actual: int) -> None:
+        """Replace the run's reservation with its real cost, which may be higher."""
+        try:
+            self._client.update_item(
+                TableName=self._spending,
+                Key=_day_key(day),
+                UpdateExpression="SET #c = #c - :unused REMOVE #o.#run",
+                ConditionExpression="attribute_exists(#o.#run)",
+                ExpressionAttributeNames={"#c": "committed", "#o": "open", "#run": run_id},
+                ExpressionAttributeValues={":unused": {"N": str(reserved - actual)}},
+                ReturnValuesOnConditionCheckFailure="ALL_OLD",
+            )
+        except (ClientError, BotoCoreError) as exc:
+            # The day exists without our run: this was a resend, and the first attempt did it.
+            if _conflicting_item(exc) is None:
+                raise _store_error("settle", exc, conflict="no record of this day") from exc
+
+    def day_status(self, day: str) -> DayStatus:
+        item = self._get_spending("day_status", _day_key(day)["pk"]["S"])
+        return DayStatus(day, 0, {}) if item is None else self._day(day, item)
+
     # helpers
+
+    def _get_spending(self, op: str, pk: str) -> dict[str, Any] | None:
+        try:
+            resp = self._client.get_item(
+                TableName=self._spending, Key={"pk": {"S": pk}}, ConsistentRead=True
+            )
+        except (ClientError, BotoCoreError) as exc:
+            raise _store_error(op, exc) from exc
+        item = resp.get("Item")
+        return None if item is None else _deserialize(item)
+
+    @staticmethod
+    def _day(day: str, item: Mapping[str, Any]) -> DayStatus:
+        committed, open_runs = item.get("committed"), item.get("open")
+        if (
+            type(committed) is not int
+            or committed < 0
+            or not isinstance(open_runs, dict)
+            or any(type(amount) is not int for amount in open_runs.values())
+        ):
+            raise StoreError(f"the spending record of {day} is damaged")
+        return DayStatus(day, committed, open_runs)
 
     def _insert(self, op: str, table: str, data: Mapping[str, Any], condition: str) -> None:
         """Conditional put. Finding exactly our own item already stored is success."""

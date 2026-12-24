@@ -1,4 +1,4 @@
-"""anthropic_sender over a mock HTTP transport: exact request, retries, errors, key secrecy."""
+"""anthropic_sender over a mock HTTP transport: exact request, one attempt, errors, key secrecy."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from agent.config import load_settings
 from agent.errors import ConfigError
 from agent.loop import SendMessages, anthropic_sender
 from agent.prompt import SYSTEM_PROMPT, tool_definitions
-from tests.fake_claude import text
+from tests.fake_claude import text, usage
 
 KEY = "sk-ant-test-secret-value"
 MESSAGE = {
@@ -30,14 +30,13 @@ MESSAGE = {
 }
 
 
-@pytest.fixture(autouse=True)
-def no_retry_wait(monkeypatch):
-    monkeypatch.setattr("anthropic._base_client.time.sleep", lambda _: None)
-
-
-def sender(handler: Callable[[httpx2.Request], httpx2.Response], **env: str) -> SendMessages:
+def sender(
+    handler: Callable[[httpx2.Request], httpx2.Response],
+    **env: str,
+) -> SendMessages:
     http = anthropic.DefaultHttpxClient(transport=httpx2.MockTransport(handler))
-    return anthropic_sender(load_settings({"ANTHROPIC_API_KEY": KEY, **env}), http_client=http)
+    settings = load_settings({"ANTHROPIC_API_KEY": KEY, **env})
+    return anthropic_sender(settings, http_client=http)
 
 
 def test_request_body_is_exactly_what_the_spec_says():
@@ -47,7 +46,9 @@ def test_request_body_is_exactly_what_the_spec_says():
         seen.append(request)
         return httpx2.Response(200, json=MESSAGE)
 
-    reply = sender(handler, ANTHROPIC_MODEL="some-model")([{"role": "user", "content": "hello"}])
+    reply = sender(handler, ANTHROPIC_MODEL="some-model")(
+        [{"role": "user", "content": "hello"}], 5000
+    )
 
     assert reply.stop_reason == "end_turn"
     [request] = seen
@@ -55,7 +56,7 @@ def test_request_body_is_exactly_what_the_spec_says():
     assert request.headers["authorization"] == f"Bearer {KEY}"
     assert json.loads(request.content) == {
         "model": "some-model",
-        "max_tokens": 16000,
+        "max_tokens": 5000,
         "output_config": {"effort": "medium"},
         "cache_control": {"type": "ephemeral"},
         "system": SYSTEM_PROMPT,
@@ -71,21 +72,39 @@ def test_timeout_is_300_seconds():
         seen.append(request.extensions["timeout"]["read"])
         return httpx2.Response(200, json=MESSAGE)
 
-    sender(handler)([{"role": "user", "content": "x"}])
+    sender(handler)([{"role": "user", "content": "x"}], 5000)
     assert seen == [300.0]
 
 
-def test_server_errors_are_retried_twice_then_raised():
+@pytest.mark.parametrize("status", [400, 401, 408, 409, 429, 500, 502, 503, 504, 529])
+def test_a_failed_request_is_sent_once(status):
+    """AgentLoop retries what is safe to retry. The SDK obeys this header, so it must not."""
     count = 0
 
     def handler(_: httpx2.Request) -> httpx2.Response:
         nonlocal count
         count += 1
-        return httpx2.Response(500, json={"error": {"message": "x"}})
+        headers = {"x-should-retry": "true"}
+        return httpx2.Response(status, headers=headers, json={"error": {"message": "x"}})
 
-    with pytest.raises(anthropic.InternalServerError):
-        sender(handler)([{"role": "user", "content": "x"}])
-    assert count == 3
+    with pytest.raises(anthropic.APIStatusError) as info:
+        sender(handler)([{"role": "user", "content": "x"}], 5000)
+    assert (count, info.value.status_code) == (1, status)
+
+
+@pytest.mark.parametrize("error", [httpx2.ReadTimeout, httpx2.ConnectError, httpx2.ReadError])
+def test_a_request_that_may_have_been_billed_is_sent_once(error):
+    count = 0
+
+    def handler(_: httpx2.Request) -> httpx2.Response:
+        nonlocal count
+        count += 1
+        raise error("x")
+
+    with pytest.raises(anthropic.APIConnectionError) as info:
+        sender(handler)([{"role": "user", "content": "x"}], 5000)
+    assert count == 1
+    assert isinstance(info.value.__cause__, error)  # agent/spending.py tells them apart by it
 
 
 @pytest.mark.parametrize(
@@ -97,11 +116,15 @@ def test_server_errors_are_retried_twice_then_raised():
         httpx2.Response(200, json=[1]),
         httpx2.Response(200, json={**MESSAGE, "usage": None}),
         httpx2.Response(200, json={**MESSAGE, "content": "hi"}),
+        # Would be recorded as free: a real reply always has prompt tokens.
+        httpx2.Response(200, json={**MESSAGE, "usage": usage(input_tokens=0)}),
+        httpx2.Response(200, json={**MESSAGE, "usage": usage(cache_creation_input_tokens="")}),
+        httpx2.Response(200, json={**MESSAGE, "usage": usage(cache_read_input_tokens=[])}),
     ],
 )
 def test_malformed_reply_is_a_typed_sdk_error(response):
     with pytest.raises(anthropic.AnthropicError):
-        sender(lambda _: response)([{"role": "user", "content": "x"}])
+        sender(lambda _: response)([{"role": "user", "content": "x"}], 5000)
 
 
 @pytest.mark.parametrize("key", ["", "   ", "replace-me"])
@@ -117,7 +140,7 @@ def test_key_never_appears_in_errors_or_logs(status, caplog):
 
     send = sender(handler)
     with caplog.at_level(logging.DEBUG), pytest.raises(anthropic.APIStatusError) as info:
-        send([{"role": "user", "content": "x"}])
+        send([{"role": "user", "content": "x"}], 5000)
     assert caplog.records  # the SDK did log at debug level
     assert KEY not in caplog.text + str(info.value) + repr(info.value) + repr(send)
 
@@ -130,7 +153,7 @@ def test_base_url_in_the_environment_is_ignored(monkeypatch):
         hosts.append(request.url.host)
         return httpx2.Response(200, json=MESSAGE)
 
-    sender(handler)([{"role": "user", "content": "x"}])
+    sender(handler)([{"role": "user", "content": "x"}], 5000)
     assert hosts == ["api.anthropic.com"]
 
 
@@ -149,6 +172,6 @@ def test_redirects_are_an_error_and_never_followed(monkeypatch, status):
     send = anthropic_sender(load_settings({"ANTHROPIC_API_KEY": KEY}))
 
     with pytest.raises(anthropic.APIStatusError) as info:
-        send([{"role": "user", "content": "x"}])
+        send([{"role": "user", "content": "x"}], 5000)
     assert info.value.status_code == status
     assert hosts == ["api.anthropic.com"]

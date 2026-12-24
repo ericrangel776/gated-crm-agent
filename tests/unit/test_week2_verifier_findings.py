@@ -187,7 +187,7 @@ class QueryClient:
 
 
 def store_of(*items: dict[str, Any]) -> Store:
-    return Store(QueryClient(list(items)), "approvals", "audit_log")  # type: ignore[arg-type]
+    return Store(QueryClient(list(items)), "approvals", "audit_log", "spending")  # type: ignore[arg-type]
 
 
 def row(approval_id: str, **extra: Any) -> dict[str, Any]:

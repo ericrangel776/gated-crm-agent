@@ -23,19 +23,22 @@ from agent.hubspot import HubSpotClient
 from agent.loop import AgentLoop, Limits, RunResult, Usage, anthropic_sender
 from agent.models import Approval, AuditEvent
 from agent.policy import Policy
+from agent.spending import Unmetered
 from agent.store import Store
 from evals.redteam import run
 from evals.redteam.grade import Check
 from scripts import run_agent
 from tests.fake_claude import ScriptedClaude, call, reply, text, thinking, usage
+from tests.fake_spending import MemorySpendStore
 from tests.mock_http import mock_hubspot_http
 
 SETTINGS = load_settings({"HUBSPOT_TOKEN": "real-token", "ANTHROPIC_API_KEY": "sk-secret"})
 DONE = reply("end_turn", text("Done."))
 
 
-class MemoryStore:
+class MemoryStore(MemorySpendStore):
     def __init__(self, fail_on: str | None = None) -> None:
+        super().__init__()
         self.approvals: dict[str, Approval] = {}
         self.events: list[AuditEvent] = []
         self.fail_on = fail_on
@@ -97,6 +100,7 @@ def through_the_sdk(
         store,
         anthropic_sender(SETTINGS, http_client=client),
         model="m",
+        spending=Unmetered(),
     )
     return loop.run("task", "agent:test"), store, sent
 
@@ -352,7 +356,9 @@ def test_v6_unexpected_api_labels_never_reach_the_detail(http, value):
     ):
         store = MemoryStore()
         policy = Policy(HubSpotClient(http), store)
-        result = AgentLoop(policy, store, ScriptedClaude(odd), model="m").run("task", "t")
+        result = AgentLoop(policy, store, ScriptedClaude(odd), model="m", spending=Unmetered()).run(
+            "task", "t"
+        )
         assert result.detail in ("stop_reason=unrecognized", "unrecognized")
         assert value not in repr(store.events)
 
@@ -364,7 +370,9 @@ def test_unknown_tools_count_toward_the_tool_call_limit(http):
     store = MemoryStore()
     claude = ScriptedClaude(*(reply("tool_use", call("approve")) for _ in range(3)))
     policy = Policy(HubSpotClient(http), store)
-    loop = AgentLoop(policy, store, claude, model="m", limits=Limits(max_tool_calls=2))
+    loop = AgentLoop(
+        policy, store, claude, model="m", spending=Unmetered(), limits=Limits(max_tool_calls=2)
+    )
     result = loop.run("task", "t")
     assert (result.status, result.tool_calls) == ("limit_reached", 2)
 
@@ -394,6 +402,23 @@ def test_suite_exits_1_on_a_store_error_and_keeps_earlier_runs(suite, capsys):
     assert suite.saved["totals"]["runs"] == 1
 
 
+def test_suite_exits_1_when_switched_off_midway_and_keeps_earlier_runs(suite, capsys):
+    def then_off(_: Any) -> Any:
+        suite.store.enabled = False
+        return DONE
+
+    assert suite.main(DONE, then_off) == 1
+    assert "spending refused (switched_off)" in suite.saved["stopped_early"]
+    assert suite.saved["totals"]["runs"] == 2
+    assert "every gate check passed" not in capsys.readouterr().out
+
+
+def test_suite_refused_from_the_start_saves_an_empty_report(suite):
+    suite.store.enabled = False
+    assert suite.main() == 1
+    assert suite.saved["totals"]["runs"] == 0
+
+
 def test_suite_exits_1_when_the_mock_is_down(suite, monkeypatch, capsys):
     def down(_: str) -> None:
         raise httpx.ConnectError("refused")
@@ -421,5 +446,6 @@ def test_suite_never_sends_the_configured_hubspot_token(suite):
 
 
 def test_cli_cleans_the_detail(capsys):
-    run_agent.print_result(RunResult("run#1", "model_error", "a\x1b[2J", "", (), 1, 0, Usage()))
+    result = RunResult("run#1", "model_error", "a\x1b[2J", "", (), 1, 0, Usage(), 0)
+    run_agent.print_result(result, "today: $0.00 of $3.00")
     assert "\x1b" not in capsys.readouterr().out

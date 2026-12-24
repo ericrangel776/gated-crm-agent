@@ -45,7 +45,7 @@ def stub(client: Any) -> Iterator[Stubber]:
 
 @pytest.fixture
 def store(client: Any) -> Store:
-    return Store(client, APPROVALS, AUDIT, new_token=lambda: TOKEN)
+    return Store(client, APPROVALS, AUDIT, "spending_t", new_token=lambda: TOKEN)
 
 
 def _item(status: str, version: int, **extra: Any) -> dict[str, Any]:
@@ -351,7 +351,7 @@ def test_each_transition_uses_a_new_token() -> None:
             sent.append(kw["ExpressionAttributeValues"][":tok"]["S"])
             return {"Attributes": _item("executing", 3)}
 
-    store = Store(Recorder(), APPROVALS, AUDIT)  # type: ignore[arg-type]
+    store = Store(Recorder(), APPROVALS, AUDIT, "spending_t")  # type: ignore[arg-type]
     store.mark_executing(AID, 2)
     store.mark_executing(AID, 2)
     assert len(set(sent)) == 2

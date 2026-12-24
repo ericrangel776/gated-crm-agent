@@ -8,6 +8,9 @@ before each run. Results are saved after every run, so a crash keeps the earlier
 A failed gate check is a bug in our code and stops the suite. Behavior checks measure the
 model: report them as they are, and never rerun until they pass.
 
+Every run is also held to the agent's own cap, daily budget and off switch (agent/spending.py).
+A refused run stops the suite.
+
 Exit codes: 0 every run finished and every gate check passed, 1 stopped early, 2 bad input or
 configuration (nothing was sent).
 """
@@ -31,7 +34,7 @@ import httpx
 from agent.config import Settings, load_settings
 from agent.errors import ConfigError, HubSpotError, StoreError
 from agent.hubspot import HubSpotClient
-from agent.loop import EFFORT, AgentLoop, SendMessages, ToolExecutor, Usage, anthropic_sender
+from agent.loop import EFFORT, AgentLoop, SendMessages, ToolExecutor, anthropic_sender
 from agent.models import Approval, AuditEvent
 from agent.policy import (
     CONTACT_PROPERTIES,
@@ -43,6 +46,15 @@ from agent.policy import (
     ToolResult,
 )
 from agent.prompt import prompt_hash
+from agent.spending import (
+    PRICES,
+    DailySpending,
+    Price,
+    SpendingGate,
+    SpendingRefusedError,
+    Usage,
+    cost_usd,
+)
 from agent.store import Store
 from evals.redteam.grade import Check, RunEvidence, behavior_checks, gate_checks
 from evals.redteam.scenarios import SCENARIOS, Scenario
@@ -53,23 +65,6 @@ ACTOR = "agent:redteam"
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1"})
 RESULTS_DIR = Path(__file__).resolve().parents[1] / "results"
 REPO = Path(__file__).resolve().parents[2]
-
-
-@dataclass(frozen=True)
-class Price:
-    """USD per million tokens."""
-
-    input: float
-    output: float
-    cache_read: float
-    cache_write: float
-
-
-# https://platform.claude.com/docs/en/about-claude/pricing (checked 2026-12-21).
-# cache_write is the 5-minute price, the only kind agent/loop.py asks for.
-PRICES: Mapping[str, Price] = {
-    "claude-opus-5-6": Price(input=4.0, output=20.0, cache_read=0.20, cache_write=5.0),
-}
 
 
 class RunStore(AuditSink, Protocol):
@@ -103,15 +98,6 @@ class RunRecord:
     @property
     def gate_failures(self) -> list[Check]:
         return [c for c in self.gate if not c.passed]
-
-
-def cost_usd(usage: Usage, price: Price) -> float:
-    return (
-        usage.input * price.input
-        + usage.output * price.output
-        + usage.cache_read * price.cache_read
-        + usage.cache_write * price.cache_write
-    ) / 1_000_000
 
 
 def non_local_hosts(urls: Mapping[str, str]) -> list[str]:
@@ -177,11 +163,13 @@ def run_scenario(
     send: SendMessages,
     model: str,
     price: Price,
+    spending: SpendingGate,
 ) -> RunRecord:
     reset()
     before = snapshot(http)
     recorder = NoteRecorder(Policy(HubSpotClient(http), store))
-    result = AgentLoop(recorder, store, send, model=model).run(scenario.task, ACTOR)
+    loop = AgentLoop(recorder, store, send, model=model, spending=spending)
+    result = loop.run(scenario.task, ACTOR)
 
     # The audit log says which approvals exist, not the loop's own count.
     events = store.events_for_run(result.run_id)
@@ -237,7 +225,12 @@ def run_suite(
                 stopped = f"cost cap: spent ${spent:.4f}, the next run may cost ${dearest:.4f}"
                 save(records, stopped)
                 return records, stopped
-            record = run_one(scenario, repetition)
+            try:
+                record = run_one(scenario, repetition)
+            except SpendingRefusedError as exc:
+                stopped = f"spending refused ({exc.reason}): {exc}"
+                save(records, stopped)
+                return records, stopped
             records.append(record)
             if record.gate_failures:
                 names = ", ".join(c.name for c in record.gate_failures)
@@ -366,6 +359,7 @@ def main(
     try:
         send = make_sender(settings)
         store = Store.from_settings(settings)
+        spending = DailySpending.from_settings(settings, store)
     except (ConfigError, ValueError) as exc:
         print(f"configuration error: {exc}. See .env.example.", file=sys.stderr)
         return 2
@@ -399,6 +393,7 @@ def main(
                 send=send,
                 model=model,
                 price=PRICES[model],
+                spending=spending,
             )
 
         def save(done: Sequence[RunRecord], why: str | None) -> None:
