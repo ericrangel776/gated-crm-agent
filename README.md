@@ -62,7 +62,7 @@ The claim is only that in these runs nothing was written or approved without a p
 - **No real customer data:** HubSpot is a mock in the demo and the tests, and its contacts are made up.
 - **No login:** the `X-Approver` name is not a login, so the live queue is for your own machine only. Docker publishes its ports on every network interface, so do not run it on a network you do not trust.
 - **No hosted agent:** only the replay demo is online. The live agent is not deployed.
-- **No daily budget:** each run has limits, but nothing limits a day.
+- **No guarantee about the bill:** a run is capped at $0.50 and a day at $3.00, and an off switch stops both ([usage](docs/USAGE.md#spending-limits)). The caps are this project's own count. They depend on its price table being right, and on rejected requests being free. Set a spend limit on your Anthropic account too.
 - **No protection from a careless reviewer:** a reviewer who approves without reading defeats the gate.
 - **No sending:** the agent drafts emails, and nothing sends them.
 
