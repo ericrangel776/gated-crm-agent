@@ -17,8 +17,11 @@ class Settings:
     region: str
     approvals_table: str
     audit_table: str
+    spending_table: str
     anthropic_api_key: str = field(repr=False)
     anthropic_model: str
+    run_cap_usd: str  # raw: agent/spending.py parses both amounts
+    daily_budget_usd: str
 
 
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
@@ -31,6 +34,9 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         region=e.get("AWS_REGION", "us-east-1"),
         approvals_table=e.get("APPROVALS_TABLE", "approvals"),
         audit_table=e.get("AUDIT_TABLE", "audit_log"),
+        spending_table=e.get("SPENDING_TABLE", "spending"),
         anthropic_api_key=e.get("ANTHROPIC_API_KEY", ""),
         anthropic_model=e.get("ANTHROPIC_MODEL", DEFAULT_MODEL),
+        run_cap_usd=e.get("RUN_CAP_USD", "0.50"),
+        daily_budget_usd=e.get("DAILY_BUDGET_USD", "3.00"),
     )

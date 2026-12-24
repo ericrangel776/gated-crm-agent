@@ -41,7 +41,7 @@ def stub(client: Any) -> Iterator[Stubber]:
 
 @pytest.fixture
 def store(client: Any) -> Store:
-    return Store(client, APPROVALS, AUDIT)
+    return Store(client, APPROVALS, AUDIT, "spending_t")
 
 
 def _approval(**over: Any) -> Approval:
@@ -328,7 +328,7 @@ def test_botocore_error_is_store_error_without_endpoint_details() -> None:
         def query(self, **_: Any) -> Any:
             raise EndpointConnectionError(endpoint_url="http://secret-host:8000")
 
-    s = Store(Down(), APPROVALS, AUDIT)  # type: ignore[arg-type]
+    s = Store(Down(), APPROVALS, AUDIT, "spending_t")  # type: ignore[arg-type]
     with pytest.raises(StoreError) as info:
         s.events_for_object("deal#1")
     assert str(info.value) == "DynamoDB events_for_object failed: EndpointConnectionError"
@@ -365,6 +365,7 @@ def test_from_settings_builds_client_for_endpoint(monkeypatch: pytest.MonkeyPatc
             "AWS_REGION": "eu-west-1",
             "APPROVALS_TABLE": "a1",
             "AUDIT_TABLE": "b1",
+            "SPENDING_TABLE": "c1",
         }
     )
     st = Store.from_settings(s)
@@ -373,7 +374,7 @@ def test_from_settings_builds_client_for_endpoint(monkeypatch: pytest.MonkeyPatc
     assert client.meta.region_name == "eu-west-1"
     creds = client._request_signer._credentials  # type: ignore[attr-defined]
     assert creds.access_key == "local"
-    assert (st._approvals, st._audit) == ("a1", "b1")
+    assert (st._approvals, st._audit, st._spending) == ("a1", "b1", "c1")
 
 
 def test_client_config_has_short_timeouts() -> None:

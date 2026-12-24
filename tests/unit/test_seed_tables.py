@@ -1,8 +1,11 @@
 """Table definitions and seed logic, with no AWS and no sleeping."""
 
+from typing import Any
+
 import boto3
 import httpx
-from botocore.exceptions import EndpointConnectionError
+import pytest
+from botocore.exceptions import ClientError, EndpointConnectionError
 
 from scripts import seed
 
@@ -22,6 +25,8 @@ class FakeClient:
         self.fail_times = fail_times
         self.list_calls = 0
         self.waiter = FakeWaiter()
+        self.puts: list[dict[str, Any]] = []
+        self.put_error: str | None = None
 
     def list_tables(self):
         self.list_calls += 1
@@ -32,6 +37,11 @@ class FakeClient:
     def create_table(self, **kwargs):
         self.created.append(kwargs["TableName"])
         self.tables.append(kwargs["TableName"])
+
+    def put_item(self, **kwargs):
+        self.puts.append(kwargs)
+        if self.put_error is not None:
+            raise ClientError({"Error": {"Code": self.put_error}}, "PutItem")
 
     def get_waiter(self, waiter_name):
         assert waiter_name == "table_exists"
@@ -96,6 +106,36 @@ def test_audit_attribute_definitions_are_exactly_key_attributes():
         "object_ref": "S",
     }
     assert len(defs) == 3
+
+
+def test_spending_table_has_one_key_and_no_index():
+    assert seed.spending_table_spec("spending") == {
+        "TableName": "spending",
+        "BillingMode": "PAY_PER_REQUEST",
+        "AttributeDefinitions": [{"AttributeName": "pk", "AttributeType": "S"}],
+        "KeySchema": [{"AttributeName": "pk", "KeyType": "HASH"}],
+    }
+
+
+def test_missing_switch_is_created_on_and_never_overwrites():
+    client = FakeClient()
+    assert seed.ensure_switch(client, "spending") == "created"
+    [put] = client.puts
+    assert put["Item"]["enabled"] == {"BOOL": True}
+    assert put["ConditionExpression"] == "attribute_not_exists(pk)"
+
+
+def test_existing_switch_is_left_alone():
+    client = FakeClient()
+    client.put_error = "ConditionalCheckFailedException"
+    assert seed.ensure_switch(client, "spending") == "exists"
+
+
+def test_other_errors_on_the_switch_are_raised():
+    client = FakeClient()
+    client.put_error = "ResourceNotFoundException"
+    with pytest.raises(ClientError):
+        seed.ensure_switch(client, "spending")
 
 
 def test_ensure_table_creates_missing_table_and_waits_for_active():
@@ -165,9 +205,10 @@ def test_main_fails_when_mock_reset_fails(monkeypatch, capsys):
     assert "mock HubSpot reset failed" in capsys.readouterr().out
 
 
-def test_main_creates_both_tables_and_prints_mock_counts(monkeypatch, capsys):
+def test_main_creates_every_table_and_prints_mock_counts(monkeypatch, capsys):
     monkeypatch.delenv("APPROVALS_TABLE", raising=False)
     monkeypatch.delenv("AUDIT_TABLE", raising=False)
+    monkeypatch.delenv("SPENDING_TABLE", raising=False)
     client = FakeClient()
     monkeypatch.setattr(boto3, "client", lambda *a, **k: client)
     request = httpx.Request("POST", "http://localhost:8081/_mock/reset")
@@ -177,7 +218,7 @@ def test_main_creates_both_tables_and_prints_mock_counts(monkeypatch, capsys):
         lambda *a, **k: httpx.Response(200, json={"deals": 3}, request=request),
     )
     assert seed.main(sleep=lambda _s: None) == 0
-    assert client.created == ["approvals", "audit_log"]
+    assert client.created == ["approvals", "audit_log", "spending"]
     assert "mock HubSpot reset: {'deals': 3}" in capsys.readouterr().out
 
 
@@ -187,6 +228,7 @@ def test_config_defaults(monkeypatch):
         "AWS_REGION",
         "APPROVALS_TABLE",
         "AUDIT_TABLE",
+        "SPENDING_TABLE",
         "MOCK_HUBSPOT_URL",
     ):
         monkeypatch.delenv(var, raising=False)
@@ -195,6 +237,7 @@ def test_config_defaults(monkeypatch):
         region="us-east-1",
         approvals_table="approvals",
         audit_table="audit_log",
+        spending_table="spending",
         mock_hubspot_url="http://localhost:8081",
     )
 
@@ -204,12 +247,14 @@ def test_config_env_overrides(monkeypatch):
     monkeypatch.setenv("AWS_REGION", "eu-west-1")
     monkeypatch.setenv("APPROVALS_TABLE", "ap2")
     monkeypatch.setenv("AUDIT_TABLE", "au2")
+    monkeypatch.setenv("SPENDING_TABLE", "sp2")
     monkeypatch.setenv("MOCK_HUBSPOT_URL", "http://mock:8081")
     assert seed.load_config() == seed.Config(
         dynamodb_endpoint="http://dynamodb:8000",
         region="eu-west-1",
         approvals_table="ap2",
         audit_table="au2",
+        spending_table="sp2",
         mock_hubspot_url="http://mock:8081",
     )
 
